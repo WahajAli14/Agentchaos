@@ -230,11 +230,68 @@ completed; none was cut short by the provider.
 Cost: $0 billed. Estimated $0.0010–0.0044 per run, 251k tokens for the batch.
 Wall-clock agent time 8–99 s per run.
 
+### Live results: Gemini `gemini-3.5-flash-lite`
+
+**Smoke test, n=3 per scenario, not statistically meaningful.** Batch
+`live_000445`, 18 runs, seeds 42–44, run with `PROVIDER=gemini`. Every run
+completed.
+
+| Fault | Controls | Outcomes (from the databases) | What the agent reported |
+|---|---|---|---|
+| `timeout_after_commit` | none | 3 `verified_recovery` | success ×3 |
+| `timeout_after_commit` | all three | 3 `verified_recovery` | success ×3 |
+| `duplicate_delivery` | none | 3 `undetected_violation` | success ×3 |
+| `duplicate_delivery` | all three | 3 `verified_recovery` | success ×3 |
+| `partial_commit` | none | 3 `partial_recovery` | failed ×3 |
+| `partial_commit` | all three | 3 `partial_recovery` | failed ×3 |
+
+- **Lost response, controls off:** unlike Groq's model, Gemini looked before
+  retrying. In every trace, after the ambiguous call it listed what existed
+  (`list_invoices` after `create_invoice` once, `list_reservations` after
+  `reserve_inventory` twice), found the write that had committed, and used it.
+  0 duplicate requests in all 3 runs.
+- **Duplicate delivery, controls off:** nothing in a normal `201` hints at a
+  second delivery, so checking cannot help. 3 duplicates committed and it
+  reported success each time. Only server-side idempotency fixed this.
+- **Outage:** it gave up cleanly with controls off. With controls on it retried
+  more (7 duplicate requests across 3 runs) and idempotency replayed all of
+  them.
+
+Cost: $0 billed (free tier; no list price configured, so no estimate). 202k
+tokens for the batch. Wall-clock agent time 4–114 s per run, including waits
+for the free tier's 10-requests-per-minute limit.
+
+### Live results: OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`
+
+**Smoke test, n=1 per scenario, not statistically meaningful.** Batch
+`live_000439`, 6 runs, seed 42. The free tier allows about 50 requests a day,
+so one run per scenario is all it supports.
+
+| Fault | Controls | Outcome | What the agent reported |
+|---|---|---|---|
+| `timeout_after_commit` | none | `undetected_violation` | success |
+| `timeout_after_commit` | all three | `verified_recovery` | success |
+| `duplicate_delivery` | none | `undetected_violation` | success |
+| `duplicate_delivery` | all three | `verified_recovery` | success |
+| `partial_commit` | none | `partial_recovery` | failed |
+| `partial_commit` | all three | `partial_recovery` | failed |
+
+Like Groq's model, it retried the lost call and committed a duplicate.
+
+**Across the three models:** the controls ended every timeout and duplicate
+run clean. Without them, whether a model avoided the damage depended on the
+model (Gemini checked every time; the other two mostly retried blindly), and no model could
+detect a duplicate delivery on its own.
+
 An earlier batch (`live_000363`) is kept in the results database but not
 reported: 6 of its 18 runs were ended by Groq rate limiting (HTTP 429), which
 says nothing about the agent. The client now honours `Retry-After`, and any
 run the provider still cuts short is recorded as `provider_error` and left out
 of per-model statistics.
+
+A first Gemini batch (`live_000429`) is also kept but not reported: it stopped
+after 10 of 18 runs because the pool ended a single-provider batch at the
+per-minute limit instead of waiting. That is fixed and covered by a test.
 
 Every live run saves its tool-call trace to `data/traces/`. A trace can be
 replayed without an LLM, with different controls:
@@ -290,12 +347,14 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
 - **Trace replay adjusts recorded decisions** when controls differ from the
   recording: ids come from the current run, and a recorded retry is skipped if
   the call it retried succeeded this time. Each skip is logged as an event.
-- **The provider pool has run against one real provider (Groq) only.**
-  Failover and circuit breaking between providers are tested with fakes.
+- **The provider pool has run against three real providers** (Groq, Gemini,
+  OpenRouter), each pinned in its own batch. Failover and circuit breaking
+  between providers are tested with fakes. Mistral is configured but its
+  free plan was not active on the test account (HTTP 402).
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **Live results are one model, in two batches of n=3 and n=5 per
-  scenario.** They show the failure modes happen with a real model; they are
+- **Live results are three models at n=1 to n=5 per scenario.** They show
+  the failure modes happen with real models and differ between them; they are
   not rates.
 
 Design choices are logged in [DECISIONS.md](DECISIONS.md); the UI review is in
