@@ -241,6 +241,21 @@ class ProviderPool:
         pool.disabled_configs = disabled_configs
         return pool
 
+    def only(self, name: str) -> str | None:
+        """Keep just the named provider, so a batch measures one chosen model.
+
+        Returns None on success, or why that provider cannot be used. The pool is
+        left unchanged on failure.
+        """
+        if name in self.disabled:
+            return f"provider {name} is {self.disabled[name]}"
+        kept = [member for member in self.members if member.provider.name == name]
+        if not kept:
+            known = sorted([m.provider.name for m in self.members] + list(self.disabled))
+            return f"unknown provider {name}; known: {', '.join(known)}"
+        self.members = kept
+        return None
+
     async def health_check(self) -> None:
         """One tiny tool-calling probe per provider; disable any that fail, and say why."""
         for member in self.members:

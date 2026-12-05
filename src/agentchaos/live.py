@@ -88,13 +88,18 @@ async def replay_trace(
     return await engine.run(config, agent_factory=factory)
 
 
-async def smoke(settings: Settings, runs: int) -> int:
+async def smoke(settings: Settings, runs: int, provider_name: str | None = None) -> int:
     if not settings.live_mode_enabled:
         print("Live mode is off. Set AGENTCHAOS_LIVE_MODE_ENABLED=true in .env.", file=sys.stderr)
         return 2
     data_dir = settings.data_dir
     async with httpx.AsyncClient() as http:
         pool = ProviderPool.from_settings(settings, http)
+        if provider_name is not None:
+            problem = pool.only(provider_name)
+            if problem is not None:
+                print(problem, file=sys.stderr)
+                return 2
         await pool.health_check()
         for row in pool.status():
             state = "healthy" if row["healthy"] else row["reason"]
@@ -182,13 +187,16 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     smoke_cmd = commands.add_parser("smoke", help="live runs per fault, controls off and on")
     smoke_cmd.add_argument("--runs", type=int, default=3)
+    smoke_cmd.add_argument(
+        "--provider", default=None, help="use only this provider (default: by priority)"
+    )
     replay_cmd = commands.add_parser("replay", help="replay a recorded trace without an LLM")
     replay_cmd.add_argument("trace", type=Path)
     replay_cmd.add_argument("--controls", default="none", help="none | all | comma-separated")
     args = parser.parse_args()
     settings = get_settings()
     if args.command == "smoke":
-        raise SystemExit(asyncio.run(smoke(settings, args.runs)))
+        raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider)))
     controls: tuple[str, ...]
     if args.controls == "none":
         controls = ()

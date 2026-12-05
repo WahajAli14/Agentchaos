@@ -209,6 +209,18 @@ async def test_no_usable_provider_returns_none() -> None:
     assert pool.failover_log()[-1]["chosen"] is None
 
 
+def test_only_pins_the_pool_to_one_provider_or_says_why_not() -> None:
+    groq, mistral = FakeProvider("groq", 1), FakeProvider("mistral", 2)
+    pool = ProviderPool.from_providers([groq, mistral], now=Clock(), disabled={"gemini": "x"})
+    assert pool.only("nope") == "unknown provider nope; known: gemini, groq, mistral"
+    assert pool.only("gemini") == "provider gemini is x"
+    assert len(pool.members) == 2  # unchanged on failure
+    assert pool.only("mistral") is None
+    chosen = pool.select()
+    assert chosen is not None and chosen.name == "mistral"
+    assert [member.provider.name for member in pool.members] == ["mistral"]
+
+
 async def test_pool_from_settings_lists_keyless_providers_as_disabled_and_masks_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

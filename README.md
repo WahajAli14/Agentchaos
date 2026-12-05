@@ -161,6 +161,7 @@ next run. API keys are only ever shown masked.
 ```
 AGENTCHAOS_LIVE_MODE_ENABLED=true   # in .env, plus one provider key
 make live RUNS=3
+make live RUNS=3 PROVIDER=gemini   # pin the batch to one provider
 ```
 
 ### Live results: Groq `openai/gpt-oss-120b`
