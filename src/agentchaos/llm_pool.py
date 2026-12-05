@@ -305,6 +305,26 @@ class ProviderPool:
             )
         return RoutedProvider(chosen, self.sleep) if chosen else None
 
+    async def select_or_wait(self) -> RoutedProvider | None:
+        """Like select(), but wait out a per-minute limit when nothing else is usable.
+
+        Returns None only when no provider can serve again soon: unhealthy, circuit
+        open, or its daily budget spent. Without this, a batch pinned to one
+        provider would stop at the first busy minute.
+        """
+        while (chosen := self.select()) is None:
+            waits = [
+                wait
+                for member in self.members
+                if member.healthy
+                and member.breaker.allow()
+                and (wait := member.limiter.wait_s()) is not None
+            ]
+            if not waits:
+                return None
+            await self.sleep(max(min(waits), 0.1))
+        return chosen
+
     def status(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = [
             {

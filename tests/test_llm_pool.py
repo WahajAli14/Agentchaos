@@ -177,6 +177,32 @@ async def test_rate_limit_waits_mid_run_and_is_skipped_between_runs() -> None:
     assert groq.calls == 4
 
 
+async def test_select_or_wait_waits_out_a_busy_minute_but_not_a_spent_day() -> None:
+    clock = Clock()
+    gemini = FakeProvider("gemini", 1, rpm=2, rpd=3)
+    pool = pool_of(gemini, clock=clock)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.t += seconds
+
+    pool.sleep = sleep
+    routed = await pool.select_or_wait()
+    assert routed is not None
+    await routed.chat([], [])
+    clock.t = 15
+    await routed.chat([], [])
+    # Minute full and no other provider: wait until the t=0 call leaves the window.
+    nxt = await pool.select_or_wait()
+    assert nxt is not None and nxt.name == "gemini" and slept == [45.0]
+    await nxt.chat([], [])
+    clock.t += 120
+    # Daily budget spent: give up instead of waiting a day.
+    assert await pool.select_or_wait() is None
+    assert slept == [45.0]
+
+
 async def test_health_check_disables_failing_and_toolless_providers_with_reasons() -> None:
     down, mute, no_tools, good = (
         FakeProvider("groq", 1),

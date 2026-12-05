@@ -122,7 +122,7 @@ async def smoke(settings: Settings, runs: int, provider_name: str | None = None)
                     label = controls_label(controls)
                     for k in range(runs):
                         # One provider per run; a failed provider is skipped next time.
-                        provider = pool.select()
+                        provider = await pool.select_or_wait()
                         if provider is None:
                             print("  no healthy provider left; stopping", file=sys.stderr)
                             break
