@@ -31,7 +31,7 @@ providers:
     priority: 3
     base_url: https://openrouter.ai/api/v1
     key_env: OPENROUTER_API_KEY
-    model: openrouter/free
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
     supports_tools: true
     free_tier: true
     rpm: 20
@@ -41,7 +41,7 @@ providers:
     priority: 4
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     key_env: GEMINI_API_KEY
-    model: gemini-2.5-flash
+    model: gemini-3.5-flash-lite
     supports_tools: true
     free_tier: true
     rpm: 10
