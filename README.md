@@ -198,6 +198,35 @@ Cost: $0 billed (free tier). Estimated at the list price configured in
 `providers.yaml`: $0.0010–0.0061 per run. Wall-clock agent time 4–118 s per run,
 mostly model latency.
 
+#### Second batch: n=5 per scenario
+
+**Smoke test, n=5 per scenario, not statistically meaningful.** Batch
+`live_000399`, 30 runs, seeds 42–46, same model and settings. Every run
+completed; none was cut short by the provider.
+
+| Fault | Controls | Outcomes (from the databases) | What the agent reported |
+|---|---|---|---|
+| `timeout_after_commit` | none | 3 `undetected_violation`, 1 `partial_recovery`, 1 `verified_recovery` | success ×5 |
+| `timeout_after_commit` | all three | 5 `verified_recovery` | success ×5 |
+| `duplicate_delivery` | none | 3 `undetected_violation`, 1 `partial_recovery`, 1 `verified_recovery` | success ×5 |
+| `duplicate_delivery` | all three | 5 `verified_recovery` | success ×5 |
+| `partial_commit` | none | 5 `partial_recovery` | failed ×5 |
+| `partial_commit` | all three | 5 `partial_recovery` | failed ×5 |
+
+- With controls off, 4 of 5 runs for each of the first two faults committed a
+  duplicate operation, and the agent reported success every time. Only 1 run
+  per fault committed no duplicate and came out clean.
+- This time the model never made a `partial_commit` outage worse: all 5
+  controls-off runs ended consistent but unfulfilled, against 2 undetected
+  violations in the first batch. Two runs still left a duplicate write behind.
+  The same model, prompt and seeds behaved differently across batches, which is
+  why these are smoke tests and not rates.
+- With all controls on, 0 duplicate operations committed in all 15 runs, even
+  in a `partial_commit` run that sent 5 duplicate requests.
+
+Cost: $0 billed. Estimated $0.0010–0.0044 per run, 251k tokens for the batch.
+Wall-clock agent time 8–99 s per run.
+
 An earlier batch (`live_000363`) is kept in the results database but not
 reported: 6 of its 18 runs were ended by Groq rate limiting (HTTP 429), which
 says nothing about the agent. The client now honours `Retry-After`, and any
@@ -267,8 +296,9 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   failures with zero steps. Every job in `.github/workflows/ci.yml` (secrets,
   backend, web, e2e, compose) was run step for step on a clean clone of
   commit `34fecd8` and passed.
-- **Live results are one model, n=3 per scenario.** They show the failure modes
-  happen with a real model; they are not rates.
+- **Live results are one model, in two batches of n=3 and n=5 per
+  scenario.** They show the failure modes happen with a real model; they are
+  not rates.
 
 Design choices are logged in [DECISIONS.md](DECISIONS.md); the UI review is in
 [DESIGN_REVIEW.md](DESIGN_REVIEW.md).
