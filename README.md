@@ -1,5 +1,7 @@
 # AgentChaos
 
+[![ci](https://github.com/WahajAli14/Agentchaos/actions/workflows/ci.yml/badge.svg)](https://github.com/WahajAli14/Agentchaos/actions/workflows/ci.yml)
+
 **Will your business systems survive an autonomous AI agent?**
 
 AgentChaos is a reliability lab for AI integrations. It runs an agent through an
@@ -291,11 +293,6 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   Failover and circuit breaking between providers are tested with fakes.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **CI has not completed a run on GitHub.** GitHub has not started any job
-  ("account is locked due to a billing issue"), so the Actions tab shows only
-  failures with zero steps. Every job in `.github/workflows/ci.yml` (secrets,
-  backend, web, e2e, compose) was run step for step on a clean clone of
-  commit `34fecd8` and passed.
 - **Live results are one model, in two batches of n=3 and n=5 per
   scenario.** They show the failure modes happen with a real model; they are
   not rates.
