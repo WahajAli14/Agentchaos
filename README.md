@@ -311,6 +311,10 @@ Providers and Settings. Dark and light themes; screenshots of each are in
 `docs/screenshots/`. Keyboard: `j`/`k` move, `Enter` opens, `r` runs the
 selected scenario, `/` focuses the filter, `?` lists shortcuts.
 
+Providers lists each provider's health, masked key and rate-limit use, then the
+stored live runs per model, and a table comparing models one fault and
+controls setting at a time. Models are never added together.
+
 ## Tracing
 
 With `docker compose up`, every run is exported as one OpenTelemetry trace to
