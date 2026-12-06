@@ -349,8 +349,9 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   the call it retried succeeded this time. Each skip is logged as an event.
 - **The provider pool has run against three real providers** (Groq, Gemini,
   OpenRouter), each pinned in its own batch. Failover and circuit breaking
-  between providers are tested with fakes. Mistral is configured but its
-  free plan was not active on the test account (HTTP 402).
+  between providers are tested with fakes. Mistral is configured but not
+  measured: its free plan no longer includes API access (HTTP 402), and the
+  API needs pay-as-you-go billing.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
 - **Live results are three models at n=1 to n=5 per scenario.** They show

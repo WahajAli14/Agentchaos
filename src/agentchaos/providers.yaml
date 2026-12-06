@@ -23,7 +23,9 @@ providers:
     key_env: MISTRAL_API_KEY
     model: mistral-small-latest
     supports_tools: true
-    free_tier: true
+    # Since late Nov 2026 the free plan has no API access (HTTP 402
+    # billing_no_api_budget_configured); the API needs pay-as-you-go billing.
+    free_tier: false
     rpm: 60
     rpd: null
     price_per_mtok_usd: null
