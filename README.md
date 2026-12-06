@@ -261,6 +261,9 @@ Cost: $0 billed (free tier; no list price configured, so no estimate). 202k
 tokens for the batch. Wall-clock agent time 4–114 s per run, including waits
 for the free tier's 10-requests-per-minute limit.
 
+A repeat batch on a later day (`live_000463`, same seeds 42–44, 18 runs, none
+cut short) gave exactly the same outcome in every cell.
+
 ### Live results: OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`
 
 **Smoke test, n=1 per scenario, not statistically meaningful.** Batch
@@ -277,6 +280,13 @@ so one run per scenario is all it supports.
 | `partial_commit` | all three | `partial_recovery` | failed |
 
 Like Groq's model, it retried the lost call and committed a duplicate.
+
+A second batch (`live_000481`, seed 42, 6 runs, none cut short) matched in five
+cells. The exception was the outage with controls off: the model retried
+`confirm_order` three times, then gave up and honestly reported `failed`. But
+it left the stock reservation in place, an orphaned reservation nothing
+detected, so that run is an `undetected_violation`. An agent saying "failed"
+is not the same as leaving the systems consistent.
 
 **Across the three models:** the controls ended every timeout and duplicate
 run clean. Without them, whether a model avoided the damage depended on the
