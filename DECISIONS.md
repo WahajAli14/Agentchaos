@@ -64,3 +64,14 @@ Choices made where the spec was ambiguous. Simplest option taken each time.
 | D46 | Live runs ended by the provider (an `llm_error` event) are kept in the results database but excluded from per-model statistics, and counted separately. | A rate-limited run reflects provider quota, not agent behaviour; results stay append-only. |
 | D47 | On 429/5xx the client waits max(own exponential backoff, the provider's `Retry-After` or rate-limit reset header), capped at 60 s, up to 6 attempts. | The first Groq batch lost 6 of 18 runs to a 7-second total backoff. |
 
+
+## Multi-model live runs (2026-12-06)
+
+| # | Decision | Why |
+|---|---|---|
+| D48 | `make live PROVIDER=<name>` pins a whole batch to one provider; an unknown or keyless provider is refused before any API call. | Priority routing would otherwise always pick the same provider, so no second model could be measured. |
+| D49 | Between runs, if no provider is usable now but one will be within its per-minute window, the batch waits for it; it still stops when the daily budget is spent or nothing is healthy. | A pinned batch has nothing to fail over to; without waiting, a 10-rpm free tier ended a batch after 10 of 18 runs. |
+| D50 | Each provider entry pins one exact model. Routers that choose the model per request (e.g. `openrouter/free`) are not used. | A router could switch models inside a run and break per-model statistics. |
+| D51 | Gemini uses `gemini-3.5-flash-lite`; OpenRouter uses `nvidia/nemotron-3-ultra-550b-a55b:free`. Mistral is `free_tier: false`. | `gemini-2.5-flash` returns 404 for new users; Mistral's free plan no longer serves the API (HTTP 402), and a non-free provider must not report $0 billed. |
+| D52 | Live statistics are also broken down per model × fault × controls, and the UI compares models only on that breakdown. | Models were run in different scenario mixes, so per-model totals are not comparable across models. |
+| D53 | The E2E test server blanks every provider key and turns live mode off. | It read the developer's `.env`, so results depended on local keys and the suite could reach real providers. |
