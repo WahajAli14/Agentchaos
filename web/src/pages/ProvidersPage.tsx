@@ -3,7 +3,7 @@ import { PageHeader } from "../components/Layout";
 import { Code, EmptyState, ErrorState, SkeletonBlock } from "../components/States";
 import { CheckIcon, CrossIcon, UnknownIcon } from "../components/icons";
 import { api, type ProviderStatus } from "../lib/api";
-import { fixed, usd } from "../lib/format";
+import { fixed, OUTCOME_LABEL, OUTCOME_ORDER, usd } from "../lib/format";
 
 function Health({ provider }: { provider: ProviderStatus }) {
   if (!provider.enabled) {
@@ -161,6 +161,53 @@ export function ProvidersPage() {
             </table>
           )}
         </section>
+
+        {models.length > 0 && (
+          <section>
+            <h2 className="mb-1 text-base font-semibold">Outcomes per model and scenario</h2>
+            <p className="mb-2 text-sm text-muted">
+              The totals above mix faults and controls in different proportions per model. Compare models here, one
+              scenario at a time. Every sample is a smoke test.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full border border-border text-left" aria-label="Outcomes per model and scenario">
+                <thead className="bg-surface text-xs">
+                  <tr className="h-row border-b border-border">
+                    <th className="px-2">Fault</th>
+                    <th className="px-2">Controls</th>
+                    <th className="px-2 text-right">n</th>
+                    {OUTCOME_ORDER.map((name) => (
+                      <th key={name} className="px-2 text-right font-mono">
+                        {OUTCOME_LABEL[name]}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {models.flatMap((m) => [
+                    <tr key={`${m.provider}/${m.model}`} className="h-row border-b border-border bg-surface">
+                      <th scope="rowgroup" colSpan={3 + OUTCOME_ORDER.length} className="px-2 font-mono text-xs">
+                        {m.provider}/{m.model}
+                      </th>
+                    </tr>,
+                    ...m.scenarios.map((c) => (
+                      <tr key={`${m.provider}/${m.model}/${c.fault_type}/${c.controls}`} className="h-row border-b border-border">
+                        <td className="px-2 font-mono text-xs">{c.fault_type}</td>
+                        <td className="px-2 font-mono text-xs">{c.controls}</td>
+                        <td className="num px-2 text-right">{c.runs}</td>
+                        {OUTCOME_ORDER.map((name) => (
+                          <td key={name} className="num px-2 text-right">
+                            {c.outcomes[name] ?? 0}
+                          </td>
+                        ))}
+                      </tr>
+                    )),
+                  ])}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

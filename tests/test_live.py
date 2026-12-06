@@ -427,3 +427,24 @@ async def test_provider_error_is_recorded_and_kept_out_of_model_stats(engine: En
     assert stats["note"] == (
         "smoke test, n=1, not statistically meaningful; 1 more cut short by the provider, excluded"
     )
+
+
+async def test_model_stats_break_outcomes_down_per_fault_and_controls(engine: Engine) -> None:
+    from agentchaos.metrics import live_model_stats
+
+    for fault_type, controls in (
+        ("timeout_after_commit", ()),
+        ("timeout_after_commit", ()),
+        ("duplicate_delivery", ("idempotency",)),
+    ):
+        config = RunConfig("live", seed=3, fault_type=fault_type, controls=controls, mode="live")
+        await run_live(engine, NaiveModel(), config)
+    [stats] = live_model_stats(engine.store)
+    cells = [(c["fault_type"], c["controls"], c["runs"]) for c in stats["scenarios"]]
+    assert cells == [
+        ("duplicate_delivery", "idempotency", 1),
+        ("timeout_after_commit", "none", 2),
+    ]
+    assert sum(c["runs"] for c in stats["scenarios"]) == stats["runs"] == 3
+    for cell in stats["scenarios"]:
+        assert sum(cell["outcomes"].values()) == cell["runs"]

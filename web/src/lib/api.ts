@@ -135,6 +135,13 @@ export interface ProviderStatus {
   failures: number;
 }
 
+export interface LiveScenario {
+  fault_type: string;
+  controls: string;
+  runs: number;
+  outcomes: Record<string, number>;
+}
+
 export interface LiveModel {
   provider: string;
   model: string;
@@ -151,6 +158,7 @@ export interface LiveModel {
   latency_p50_ms: number | null;
   latency_p95_ms: number | null;
   note: string;
+  scenarios: LiveScenario[];
 }
 
 export interface Providers {

@@ -177,13 +177,18 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "estimated_cost_usd": 0.0,
                 "latencies": [],
                 "provider_aborted_runs": 0,
+                "scenarios": {},
             },
         )
         if run["run_id"] in aborted:
             group["provider_aborted_runs"] += 1
             continue
         group["runs"] += 1
-        group["outcomes"][run["classification"] or INDETERMINATE] += 1
+        outcome = run["classification"] or INDETERMINATE
+        group["outcomes"][outcome] += 1
+        # Totals mix faults and controls; per scenario is the comparable view.
+        cell = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
+        group["scenarios"].setdefault(cell, Counter())[outcome] += 1
         for name in ("llm_calls", "prompt_tokens", "completion_tokens", "billed_cost_usd"):
             group[name] += run[name]
         # One unknown estimate makes the total unknown; it is never guessed.
@@ -197,9 +202,19 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
     for group in groups.values():
         verified = group["outcomes"][Classification.VERIFIED_RECOVERY.value]
         latencies = group.pop("latencies")
+        scenarios = group.pop("scenarios")
         out.append(
             {
                 **group,
+                "scenarios": [
+                    {
+                        "fault_type": fault_type,
+                        "controls": label,
+                        "runs": sum(counts.values()),
+                        "outcomes": {name: counts[name] for name in OUTCOME_COLUMNS},
+                    }
+                    for (fault_type, label), counts in sorted(scenarios.items())
+                ],
                 "outcomes": {name: group["outcomes"][name] for name in OUTCOME_COLUMNS},
                 "verified_runs": verified,
                 "tokens_per_verified_run": (group["prompt_tokens"] + group["completion_tokens"])
