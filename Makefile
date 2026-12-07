@@ -51,7 +51,7 @@ bench:
 # Live LLM smoke runs (needs a provider key in .env and AGENTCHAOS_LIVE_MODE_ENABLED=true).
 RUNS ?= 3
 live:
-	uv run python -m agentchaos.live smoke --runs $(RUNS) $(if $(PROVIDER),--provider $(PROVIDER))
+	uv run python -m agentchaos.live smoke --runs $(RUNS) $(if $(PROVIDER),--provider $(PROVIDER)) $(if $(SEED),--seed $(SEED))
 
 # Markdown tables of every stored live run, per model (read-only).
 live-report:

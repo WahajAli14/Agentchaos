@@ -458,5 +458,13 @@ async def test_live_report_is_one_table_per_model_from_stored_runs(engine: Engin
     await run_live(engine, NaiveModel(), config)
     report = live_report(engine.store)
     assert report.count("#### ") == 1 and "1 runs in 1 batches" in report
+    assert "seeds 4." in report
     assert "| `timeout_after_commit` | none | 1 |" in report
     assert "not statistically meaningful" in report
+
+
+def test_seed_ranges_are_compact() -> None:
+    from agentchaos.live import seed_ranges
+
+    assert seed_ranges({42, 43, 44, 46, 100, 101}) == "42-44, 46, 100-101"
+    assert seed_ranges(set()) == ""

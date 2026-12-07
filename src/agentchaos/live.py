@@ -89,11 +89,18 @@ async def replay_trace(
     return await engine.run(config, agent_factory=factory)
 
 
-async def smoke(settings: Settings, runs: int, provider_name: str | None = None) -> int:
+async def smoke(
+    settings: Settings,
+    runs: int,
+    provider_name: str | None = None,
+    first_seed: int | None = None,
+) -> int:
     if not settings.live_mode_enabled:
         print("Live mode is off. Set AGENTCHAOS_LIVE_MODE_ENABLED=true in .env.", file=sys.stderr)
         return 2
     data_dir = settings.data_dir
+    # Seeds pick the order and the faulted step; new seeds sample new cases.
+    start_seed = settings.default_seed if first_seed is None else first_seed
     async with httpx.AsyncClient() as http:
         pool = ProviderPool.from_settings(settings, http)
         if provider_name is not None:
@@ -133,7 +140,7 @@ async def smoke(settings: Settings, runs: int, provider_name: str | None = None)
                             provider,
                             RunConfig(
                                 scenario=f"live/{fault_type}/{label}",
-                                seed=settings.default_seed + k,
+                                seed=start_seed + k,
                                 fault_type=fault_type,
                                 controls=controls,
                                 batch_id=batch_id,
@@ -194,6 +201,20 @@ SHORT_OUTCOMES = {
 }
 
 
+def seed_ranges(seeds: set[int]) -> str:
+    """Compact seed list, e.g. {42, 43, 44, 100} -> '42-44, 100'."""
+    parts: list[str] = []
+    ordered = sorted(seeds)
+    i = 0
+    while i < len(ordered):
+        j = i
+        while j + 1 < len(ordered) and ordered[j + 1] == ordered[j] + 1:
+            j += 1
+        parts.append(str(ordered[i]) if i == j else f"{ordered[i]}-{ordered[j]}")
+        i = j + 1
+    return ", ".join(parts)
+
+
 def live_report(store: ResultsStore) -> str:
     """Markdown tables of every stored live run, one table per model.
 
@@ -203,10 +224,12 @@ def live_report(store: ResultsStore) -> str:
     from agentchaos.metrics import OUTCOME_COLUMNS, live_model_stats
 
     batches: dict[tuple[str, str], set[str]] = {}
+    seeds: dict[tuple[str, str], set[int]] = {}
     for run in store.list_runs():
         if run["mode"] == "live" and run["final_state"] is not None:
             key = (run["provider"] or "unknown", run["model"] or "unknown")
             batches.setdefault(key, set()).add(run["batch_id"] or "no batch")
+            seeds.setdefault(key, set()).add(run["seed"])
     lines: list[str] = []
     for model in live_model_stats(store):
         key = (model["provider"], model["model"])
@@ -214,7 +237,8 @@ def live_report(store: ResultsStore) -> str:
         lines += [
             f"#### `{model['provider']}/{model['model']}`",
             "",
-            f"{model['runs']} runs in {len(names)} batches ({', '.join(names)}). "
+            f"{model['runs']} runs in {len(names)} batches ({', '.join(names)}), "
+            f"seeds {seed_ranges(seeds.get(key, set()))}. "
             "Each row is a smoke test, not statistically meaningful.",
         ]
         if model["provider_aborted_runs"]:
@@ -245,6 +269,9 @@ def main() -> None:
     smoke_cmd.add_argument(
         "--provider", default=None, help="use only this provider (default: by priority)"
     )
+    smoke_cmd.add_argument(
+        "--seed", type=int, default=None, help="first seed (default: AGENTCHAOS_DEFAULT_SEED)"
+    )
     replay_cmd = commands.add_parser("replay", help="replay a recorded trace without an LLM")
     replay_cmd.add_argument("trace", type=Path)
     replay_cmd.add_argument("--controls", default="none", help="none | all | comma-separated")
@@ -259,7 +286,7 @@ def main() -> None:
             store.close()
         return
     if args.command == "smoke":
-        raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider)))
+        raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider, args.seed)))
     controls: tuple[str, ...]
     if args.controls == "none":
         controls = ()
