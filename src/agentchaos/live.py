@@ -163,6 +163,8 @@ async def smoke(settings: Settings, runs: int, provider_name: str | None = None)
         print(f"    smoke test, n={n}, not statistically meaningful")
     for event in pool.failover_log():
         print(f"  failover: skipped {event['skipped']} ({event['reason']}) -> {event['chosen']}")
+    if pool.rate_limit_wait_s:
+        print(f"  waited {pool.rate_limit_wait_s:.0f} s between runs for per-minute rate limits")
     return 0
 
 

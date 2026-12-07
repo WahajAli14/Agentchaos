@@ -196,11 +196,14 @@ async def test_select_or_wait_waits_out_a_busy_minute_but_not_a_spent_day() -> N
     # Minute full and no other provider: wait until the t=0 call leaves the window.
     nxt = await pool.select_or_wait()
     assert nxt is not None and nxt.name == "gemini" and slept == [45.0]
+    # Waiting is reported as wait time, never as a failover to nothing.
+    assert pool.failover_log() == [] and pool.rate_limit_wait_s == 45.0
     await nxt.chat([], [])
     clock.t += 120
     # Daily budget spent: give up instead of waiting a day.
     assert await pool.select_or_wait() is None
     assert slept == [45.0]
+    assert pool.failover_log() == [{"skipped": "gemini", "reason": "rate limited", "chosen": None}]
 
 
 async def test_health_check_disables_failing_and_toolless_providers_with_reasons() -> None:

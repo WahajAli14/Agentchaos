@@ -184,6 +184,8 @@ class ProviderPool:
     # Config of providers that are listed but not enabled, for display.
     disabled_configs: dict[str, ProviderConfig] = field(default_factory=dict)
     failovers: list[FailoverEvent] = field(default_factory=list)
+    # Seconds spent between runs waiting for a per-minute slot (not failovers).
+    rate_limit_wait_s: float = 0.0
 
     @classmethod
     def from_providers(
@@ -289,8 +291,11 @@ class ProviderPool:
             return "rate limited"
         return None
 
-    def select(self) -> RoutedProvider | None:
-        """The provider to use for the next run, or None if none is usable."""
+    def select(self, *, record: bool = True) -> RoutedProvider | None:
+        """The provider to use for the next run, or None if none is usable.
+
+        With record=False nothing is logged; used to look before deciding to wait.
+        """
         skipped: list[tuple[str, str]] = []
         chosen: Member | None = None
         for member in self.members:
@@ -299,7 +304,7 @@ class ProviderPool:
                 chosen = member
                 break
             skipped.append((member.provider.name, reason))
-        for name, reason in skipped:
+        for name, reason in skipped if record else ():
             self.failovers.append(
                 FailoverEvent(self.now(), name, reason, chosen.provider.name if chosen else None)
             )
@@ -312,7 +317,8 @@ class ProviderPool:
         open, or its daily budget spent. Without this, a batch pinned to one
         provider would stop at the first busy minute.
         """
-        while (chosen := self.select()) is None:
+        # Waiting is not a failover: only the final choice (or failure) is logged.
+        while self.select(record=False) is None:
             waits = [
                 wait
                 for member in self.members
@@ -321,9 +327,11 @@ class ProviderPool:
                 and (wait := member.limiter.wait_s()) is not None
             ]
             if not waits:
-                return None
-            await self.sleep(max(min(waits), 0.1))
-        return chosen
+                return self.select()
+            pause = max(min(waits), 0.1)
+            self.rate_limit_wait_s += pause
+            await self.sleep(pause)
+        return self.select()
 
     def status(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = [
