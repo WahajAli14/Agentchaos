@@ -448,3 +448,15 @@ async def test_model_stats_break_outcomes_down_per_fault_and_controls(engine: En
     assert sum(c["runs"] for c in stats["scenarios"]) == stats["runs"] == 3
     for cell in stats["scenarios"]:
         assert sum(cell["outcomes"].values()) == cell["runs"]
+
+
+async def test_live_report_is_one_table_per_model_from_stored_runs(engine: Engine) -> None:
+    from agentchaos.live import live_report
+
+    assert live_report(engine.store) == "No live runs stored."
+    config = RunConfig("live", seed=4, fault_type="timeout_after_commit", mode="live")
+    await run_live(engine, NaiveModel(), config)
+    report = live_report(engine.store)
+    assert report.count("#### ") == 1 and "1 runs in 1 batches" in report
+    assert "| `timeout_after_commit` | none | 1 |" in report
+    assert "not statistically meaningful" in report

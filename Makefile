@@ -1,4 +1,4 @@
-.PHONY: setup dev api web test test-web e2e demo lint bench live secrets
+.PHONY: setup dev api web test test-web e2e demo lint bench live live-report secrets
 
 # macOS can mark the editable-install .pth file hidden, which Python 3.12 then
 # skips; putting src on the path keeps `python -m agentchaos...` working anyway.
@@ -52,3 +52,7 @@ bench:
 RUNS ?= 3
 live:
 	uv run python -m agentchaos.live smoke --runs $(RUNS) $(if $(PROVIDER),--provider $(PROVIDER))
+
+# Markdown tables of every stored live run, per model (read-only).
+live-report:
+	uv run python -m agentchaos.live report

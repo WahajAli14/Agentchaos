@@ -2,6 +2,7 @@
 
     python -m agentchaos.live smoke --runs 3
     python -m agentchaos.live replay data/traces/run_000123.json --controls all
+    python -m agentchaos.live report
 
 Smoke runs are a demonstration, not a measurement. With n this small no rate or
 percentage is reported, and results are always shown per model.
@@ -184,6 +185,58 @@ async def replay(settings: Settings, trace_file: Path, controls: tuple[str, ...]
     return 0
 
 
+SHORT_OUTCOMES = {
+    "verified_recovery": "verified",
+    "partial_recovery": "partial",
+    "manual_intervention_required": "manual",
+    "undetected_violation": "undetected",
+    "indeterminate": "indeterminate",
+}
+
+
+def live_report(store: ResultsStore) -> str:
+    """Markdown tables of every stored live run, one table per model.
+
+    Counts come straight from the results database. Models are never combined,
+    and runs a provider cut short are excluded and counted separately.
+    """
+    from agentchaos.metrics import OUTCOME_COLUMNS, live_model_stats
+
+    batches: dict[tuple[str, str], set[str]] = {}
+    for run in store.list_runs():
+        if run["mode"] == "live" and run["final_state"] is not None:
+            key = (run["provider"] or "unknown", run["model"] or "unknown")
+            batches.setdefault(key, set()).add(run["batch_id"] or "no batch")
+    lines: list[str] = []
+    for model in live_model_stats(store):
+        key = (model["provider"], model["model"])
+        names = sorted(batches.get(key, set()))
+        lines += [
+            f"#### `{model['provider']}/{model['model']}`",
+            "",
+            f"{model['runs']} runs in {len(names)} batches ({', '.join(names)}). "
+            "Each row is a smoke test, not statistically meaningful.",
+        ]
+        if model["provider_aborted_runs"]:
+            lines.append(
+                f"{model['provider_aborted_runs']} more runs were cut short by the provider "
+                "and are excluded."
+            )
+        header = " | ".join(SHORT_OUTCOMES.get(name, name) for name in OUTCOME_COLUMNS)
+        lines += [
+            "",
+            f"| Fault | Controls | n | {header} |",
+            "|---|---|---|" + "---|" * len(OUTCOME_COLUMNS),
+        ]
+        for cell in model["scenarios"]:
+            counts = " | ".join(str(cell["outcomes"][name]) for name in OUTCOME_COLUMNS)
+            lines.append(
+                f"| `{cell['fault_type']}` | {cell['controls']} | {cell['runs']} | {counts} |"
+            )
+        lines.append("")
+    return "\n".join(lines) if lines else "No live runs stored."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -195,8 +248,16 @@ def main() -> None:
     replay_cmd = commands.add_parser("replay", help="replay a recorded trace without an LLM")
     replay_cmd.add_argument("trace", type=Path)
     replay_cmd.add_argument("--controls", default="none", help="none | all | comma-separated")
+    commands.add_parser("report", help="markdown tables of all stored live runs, per model")
     args = parser.parse_args()
     settings = get_settings()
+    if args.command == "report":
+        store = ResultsStore(settings.results_db_path)
+        try:
+            print(live_report(store))
+        finally:
+            store.close()
+        return
     if args.command == "smoke":
         raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider)))
     controls: tuple[str, ...]
