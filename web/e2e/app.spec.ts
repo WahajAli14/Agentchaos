@@ -133,6 +133,9 @@ test("keyboard: j/k and Enter in Runs, slash to filter, r to run, ? for help", a
   await expect(page.getByRole("button", { name: /Run scenario/ })).toBeVisible();
   await page.keyboard.press("j");
   await expect(page).toHaveURL(/\/scenarios\/duplicate_delivery/);
+  // React Router 7 renders route changes in a transition: wait until the
+  // screen shows the new scenario, because `r` runs the scenario on screen.
+  await expect(page.getByRole("heading", { name: "duplicate_delivery", level: 2 })).toBeVisible();
   await page.keyboard.press("r");
   await expect(page).toHaveURL(/\/runs\/run_\d+/);
   await expect(page.getByTestId("run-detail")).toContainText("duplicate_delivery");
