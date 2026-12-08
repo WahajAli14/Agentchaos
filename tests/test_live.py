@@ -475,3 +475,57 @@ def test_seed_ranges_are_compact() -> None:
 
     assert seed_ranges({42, 43, 44, 46, 100, 101}) == "42-44, 46, 100-101"
     assert seed_ranges(set()) == ""
+
+
+class FreshNaiveModel(NaiveModel):
+    """NaiveModel that starts over whenever a new run begins (one pool, many runs)."""
+
+    async def chat(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+    ) -> LLMResponse:
+        if messages[-1]["role"] == "user":
+            self.ids, self.position, self.retried = {}, 0, False
+        return await super().chat(messages, tools)
+
+
+async def test_smoke_batch_is_pinned_seeded_and_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm_pool import ProviderPool
+    from agentchaos.results.store import ResultsStore
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    model = FreshNaiveModel()
+
+    async def no_probe(self: ProviderPool) -> None:
+        for member in self.members:
+            member.health_checked = True
+
+    monkeypatch.setattr(
+        ProviderPool, "from_settings", classmethod(lambda cls, s, c: cls.from_providers([model]))
+    )
+    monkeypatch.setattr(ProviderPool, "health_check", no_probe)
+
+    assert await live.smoke(settings, 1, provider_name="nope") == 2
+    assert "unknown provider nope" in capsys.readouterr().err
+
+    assert await live.smoke(settings, 2, provider_name="fake", first_seed=300) == 0
+    out = capsys.readouterr().out
+    assert "results are per model and never combined" in out
+    assert "smoke test, n=2, not statistically meaningful" in out
+    store = ResultsStore(settings.results_db_path)
+    try:
+        runs = store.list_runs()
+        # 3 faults x 2 control settings x 2 runs, all in one batch, on seeds 300-301.
+        assert len(runs) == 12
+        assert {r["batch_id"] for r in runs} == {"live_000001"}
+        assert {r["seed"] for r in runs} == {300, 301}
+        assert {(r["provider"], r["model"], r["mode"]) for r in runs} == {
+            ("fake", "naive-v1", "live")
+        }
+        assert all(r["final_state"] is not None for r in runs)
+    finally:
+        store.close()
