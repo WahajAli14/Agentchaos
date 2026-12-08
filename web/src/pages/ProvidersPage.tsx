@@ -208,6 +208,55 @@ export function ProvidersPage() {
             </div>
           </section>
         )}
+
+        {models.some((m) => m.controls_off_by_step.length > 0) && (
+          <section>
+            <h2 className="mb-1 text-base font-semibold">Controls off, by the step the fault hit</h2>
+            <p className="mb-2 text-sm text-muted">
+              Without controls the step decides the damage: repeating <Code>confirm_order</Code> changes nothing,
+              repeating <Code>create_invoice</Code> issues a second invoice.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full border border-border text-left" aria-label="Controls off, by faulted step">
+                <thead className="bg-surface text-xs">
+                  <tr className="h-row border-b border-border">
+                    <th className="px-2">Fault</th>
+                    <th className="px-2">Step</th>
+                    <th className="px-2 text-right">n</th>
+                    {OUTCOME_ORDER.map((name) => (
+                      <th key={name} className="px-2 text-right font-mono">
+                        {OUTCOME_LABEL[name]}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {models
+                    .filter((m) => m.controls_off_by_step.length > 0)
+                    .flatMap((m) => [
+                      <tr key={`${m.provider}/${m.model}`} className="h-row border-b border-border bg-surface">
+                        <th scope="rowgroup" colSpan={3 + OUTCOME_ORDER.length} className="px-2 font-mono text-xs">
+                          {m.provider}/{m.model}
+                        </th>
+                      </tr>,
+                      ...m.controls_off_by_step.map((row) => (
+                        <tr key={`${m.provider}/${m.model}/${row.fault_type}/${row.step}`} className="h-row border-b border-border">
+                          <td className="px-2 font-mono text-xs">{row.fault_type}</td>
+                          <td className="px-2 font-mono text-xs">{row.step}</td>
+                          <td className="num px-2 text-right">{row.runs}</td>
+                          {OUTCOME_ORDER.map((name) => (
+                            <td key={name} className="num px-2 text-right">
+                              {row.outcomes[name] ?? 0}
+                            </td>
+                          ))}
+                        </tr>
+                      )),
+                    ])}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

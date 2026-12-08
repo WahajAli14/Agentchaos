@@ -142,6 +142,13 @@ export interface LiveScenario {
   outcomes: Record<string, number>;
 }
 
+export interface LiveStepRow {
+  fault_type: string;
+  step: string;
+  runs: number;
+  outcomes: Record<string, number>;
+}
+
 export interface LiveModel {
   provider: string;
   model: string;
@@ -159,6 +166,7 @@ export interface LiveModel {
   latency_p95_ms: number | null;
   note: string;
   scenarios: LiveScenario[];
+  controls_off_by_step: LiveStepRow[];
 }
 
 export interface Providers {

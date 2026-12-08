@@ -261,7 +261,9 @@ What the models actually did:
   Groq, a fault on `confirm_order` ended verified in all 6 runs, and a fault on
   `create_invoice` or `reserve_inventory` ended `undetected_violation` in all
   25. The model's behaviour was the same each time; the step decided the
-  damage.
+  damage. Compared on the same steps, the models do differ: with a lost
+  response on `create_invoice` or `reserve_inventory`, Gemini was verified in
+  12 of 12 runs and Groq in 0 of 12.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
   checking cannot help. Every model committed the duplicate and reported
   success. Only server-side idempotency stops this.
@@ -307,8 +309,9 @@ Providers and Settings. Dark and light themes; screenshots of each are in
 selected scenario, `/` focuses the filter, `?` lists shortcuts.
 
 Providers lists each provider's health, masked key and rate-limit use, then the
-stored live runs per model, and a table comparing models one fault and
-controls setting at a time. Models are never added together.
+stored live runs per model. Two tables compare models one fault and controls
+setting at a time, and (controls off) one faulted step at a time. Models are
+never added together.
 
 ## Tracing
 

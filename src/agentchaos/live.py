@@ -225,22 +225,11 @@ def live_report(store: ResultsStore) -> str:
 
     batches: dict[tuple[str, str], set[str]] = {}
     seeds: dict[tuple[str, str], set[int]] = {}
-    # Controls off, the step the fault hit decides the damage: a repeated
-    # confirm_order is harmless, a repeated create_invoice is not.
-    by_step: dict[tuple[str, str], dict[tuple[str, str], Counter[str]]] = {}
-    aborted = store.run_ids_with_event("llm_error")
     for run in store.list_runs():
         if run["mode"] == "live" and run["final_state"] is not None:
             key = (run["provider"] or "unknown", run["model"] or "unknown")
             batches.setdefault(key, set()).add(run["batch_id"] or "no batch")
             seeds.setdefault(key, set()).add(run["seed"])
-            if not run["controls"] and run["fault_type"] and run["run_id"] not in aborted:
-                started = next(
-                    (e for e in store.events(run["run_id"]) if e["kind"] == "run_started"), None
-                )
-                step = (started or {}).get("payload", {}).get("fault_target_step") or "unknown"
-                cell = by_step.setdefault(key, {}).setdefault((run["fault_type"], step), Counter())
-                cell[run["classification"] or "indeterminate"] += 1
     lines: list[str] = []
     for model in live_model_stats(store):
         key = (model["provider"], model["model"])
@@ -269,7 +258,7 @@ def live_report(store: ResultsStore) -> str:
                 f"| `{cell['fault_type']}` | {cell['controls']} | {cell['runs']} | {counts} |"
             )
         lines.append("")
-        steps = by_step.get(key, {})
+        steps = model["controls_off_by_step"]
         if steps:
             lines += [
                 "Controls off, by the step the fault hit:",
@@ -277,10 +266,11 @@ def live_report(store: ResultsStore) -> str:
                 f"| Fault | Step | n | {header} |",
                 "|---|---|---|" + "---|" * len(OUTCOME_COLUMNS),
             ]
-            for (fault_type, step), counter in sorted(steps.items()):
-                counts = " | ".join(str(counter[name]) for name in OUTCOME_COLUMNS)
-                n = sum(counter.values())
-                lines.append(f"| `{fault_type}` | `{step}` | {n} | {counts} |")
+            for row in steps:
+                counts = " | ".join(str(row["outcomes"][name]) for name in OUTCOME_COLUMNS)
+                lines.append(
+                    f"| `{row['fault_type']}` | `{row['step']}` | {row['runs']} | {counts} |"
+                )
             lines.append("")
     return "\n".join(lines) if lines else "No live runs stored."
 

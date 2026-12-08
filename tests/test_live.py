@@ -448,6 +448,11 @@ async def test_model_stats_break_outcomes_down_per_fault_and_controls(engine: En
     assert sum(c["runs"] for c in stats["scenarios"]) == stats["runs"] == 3
     for cell in stats["scenarios"]:
         assert sum(cell["outcomes"].values()) == cell["runs"]
+    # Only controls-off runs are broken down by step; the step comes from the run.
+    steps = stats["controls_off_by_step"]
+    assert [row["fault_type"] for row in steps] == ["timeout_after_commit"] * len(steps)
+    assert sum(row["runs"] for row in steps) == 2
+    assert all(row["step"] != "unknown" for row in steps)
 
 
 async def test_live_report_is_one_table_per_model_from_stored_runs(engine: Engine) -> None:

@@ -178,6 +178,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "latencies": [],
                 "provider_aborted_runs": 0,
                 "scenarios": {},
+                "steps": {},
             },
         )
         if run["run_id"] in aborted:
@@ -189,6 +190,14 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         # Totals mix faults and controls; per scenario is the comparable view.
         cell = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
         group["scenarios"].setdefault(cell, Counter())[outcome] += 1
+        # Controls off, the faulted step decides the damage (a repeated
+        # confirm_order is harmless; a repeated create_invoice is not).
+        if not run["controls"] and run["fault_type"]:
+            started = next(
+                (e for e in store.events(run["run_id"]) if e["kind"] == "run_started"), None
+            )
+            step = (started or {}).get("payload", {}).get("fault_target_step") or "unknown"
+            group["steps"].setdefault((run["fault_type"], step), Counter())[outcome] += 1
         for name in ("llm_calls", "prompt_tokens", "completion_tokens", "billed_cost_usd"):
             group[name] += run[name]
         # One unknown estimate makes the total unknown; it is never guessed.
@@ -203,6 +212,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         verified = group["outcomes"][Classification.VERIFIED_RECOVERY.value]
         latencies = group.pop("latencies")
         scenarios = group.pop("scenarios")
+        steps = group.pop("steps")
         out.append(
             {
                 **group,
@@ -214,6 +224,15 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                         "outcomes": {name: counts[name] for name in OUTCOME_COLUMNS},
                     }
                     for (fault_type, label), counts in sorted(scenarios.items())
+                ],
+                "controls_off_by_step": [
+                    {
+                        "fault_type": fault_type,
+                        "step": step,
+                        "runs": sum(counts.values()),
+                        "outcomes": {name: counts[name] for name in OUTCOME_COLUMNS},
+                    }
+                    for (fault_type, step), counts in sorted(steps.items())
                 ],
                 "outcomes": {name: group["outcomes"][name] for name in OUTCOME_COLUMNS},
                 "verified_runs": verified,
