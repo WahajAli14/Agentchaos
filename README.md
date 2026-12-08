@@ -369,9 +369,10 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   API needs pay-as-you-go billing.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **Live results are three models with 3–20 runs per scenario,** on repeated
-  seeds. They show the failure modes happen with real models and differ
-  between them; they are not rates.
+- **Live results are three models with 3–20 runs per scenario,** on few
+  distinct seeds (Groq 11, Gemini 6, Nemotron 1), so some faulted steps were
+  never tried for some models. They show the failure modes happen with real
+  models and differ between them; they are not rates.
 
 Design choices are logged in [DECISIONS.md](DECISIONS.md); the UI review is in
 [DESIGN_REVIEW.md](DESIGN_REVIEW.md).
