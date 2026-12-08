@@ -175,27 +175,30 @@ is, not new orders. Each row is a smoke test, not a rate.
 
 #### `gemini/gemini-3.5-flash-lite`
 
-64 runs in 4 batches (live_000429, live_000445, live_000463, live_000487), seeds 42-44. Each row is a smoke test, not statistically meaningful.
+82 runs in 5 batches (live_000429, live_000445, live_000463, live_000487, live_000547), seeds 42-44, 100-102. Each row is a smoke test, not statistically meaningful.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 10 | 10 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 12 | 0 | 0 | 0 | 12 | 0 |
-| `partial_commit` | idempotency+saga+verify_after_write | 9 | 0 | 9 | 0 | 0 | 0 |
-| `partial_commit` | none | 9 | 0 | 9 | 0 | 0 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 12 | 12 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 12 | 12 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 13 | 13 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 15 | 2 | 0 | 0 | 13 | 0 |
+| `partial_commit` | idempotency+saga+verify_after_write | 12 | 0 | 12 | 0 | 0 | 0 |
+| `partial_commit` | none | 12 | 0 | 12 | 0 | 0 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 15 | 15 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 15 | 15 | 0 | 0 | 0 | 0 |
 
 Controls off, by the step the fault hit:
 
 | Fault | Step | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
+| `duplicate_delivery` | `confirm_order` | 2 | 2 | 0 | 0 | 0 | 0 |
 | `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
-| `duplicate_delivery` | `reserve_inventory` | 8 | 0 | 0 | 0 | 8 | 0 |
+| `duplicate_delivery` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
 | `partial_commit` | `confirm_order` | 6 | 0 | 6 | 0 | 0 | 0 |
-| `partial_commit` | `reserve_inventory` | 3 | 0 | 3 | 0 | 0 | 0 |
+| `partial_commit` | `create_invoice` | 2 | 0 | 2 | 0 | 0 | 0 |
+| `partial_commit` | `reserve_inventory` | 4 | 0 | 4 | 0 | 0 | 0 |
+| `timeout_after_commit` | `confirm_order` | 2 | 2 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | `create_invoice` | 4 | 4 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | `reserve_inventory` | 8 | 8 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `reserve_inventory` | 9 | 9 | 0 | 0 | 0 | 0 |
 
 #### `groq/openai/gpt-oss-120b`
 
@@ -250,23 +253,24 @@ Controls off, by the step the fault hit:
 
 What the models actually did:
 
-- **Lost response, controls off.** In all 12 Gemini runs, the model listed what
-  existed after the ambiguous call (`list_invoices` or `list_reservations`),
-  found the write that had committed, and used it. In every Groq and Nemotron
-  trace, the model repeated the same call straight away, and it reported
-  `RESULT: SUCCESS` every time. Whether that did damage depended on which step
-  the fault hit. Retrying `create_invoice` or `reserve_inventory` committed a
-  duplicate. Retrying `confirm_order` was harmless, because confirming an
-  already-confirmed order changes nothing. The by-step tables show it: for
-  Groq, a fault on `confirm_order` ended verified in all 6 runs, and a fault on
-  `create_invoice` or `reserve_inventory` ended `undetected_violation` in all
-  25. The model's behaviour was the same each time; the step decided the
-  damage. Compared on the same steps, the models do differ: with a lost
-  response on `create_invoice` or `reserve_inventory`, Gemini was verified in
-  12 of 12 runs and Groq in 0 of 12.
+- **Lost response, controls off.** In all 15 Gemini runs, the model looked
+  up state right after the ambiguous call (`list_invoices`, `list_reservations`
+  or `get_order`), found the write that had committed, and used it. It did so
+  even on `confirm_order`, where a retry would have been harmless. In every
+  Groq (16) and Nemotron (3) trace, the model repeated the same call straight
+  away and reported `RESULT: SUCCESS`. Whether that did damage depended on
+  which step the fault hit. Retrying `create_invoice` or `reserve_inventory`
+  committed a duplicate; retrying `confirm_order` changed nothing, because the
+  order was already confirmed. For Groq, `confirm_order` faults ended verified
+  in all 6 runs, and `create_invoice` or `reserve_inventory` faults ended
+  `undetected_violation` in all 25. On those two steps, a lost response left
+  Gemini verified in 13 of 13 runs and Groq in 0 of 12.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
-  checking cannot help. Every model committed the duplicate and reported
-  success. Only server-side idempotency stops this.
+  looking up state cannot help, and no model tried. On `create_invoice` and
+  `reserve_inventory` every model committed the duplicate and reported success
+  (Gemini 13 of 13, Groq 13 of 13, Nemotron 3 of 3 `undetected_violation`). A
+  duplicate `confirm_order` changed nothing (5 runs, all verified). Only
+  server-side idempotency stops the harmful cases.
 - **Outage (`partial_commit`), controls off.** Behaviour varied between runs of
   the same model. Groq's model sometimes improvised: it released and re-made
   the reservation, voided and re-issued the invoice, and committed duplicates
