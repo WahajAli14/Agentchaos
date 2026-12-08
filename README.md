@@ -186,6 +186,17 @@ is, not new orders. Each row is a smoke test, not a rate.
 | `timeout_after_commit` | idempotency+saga+verify_after_write | 12 | 12 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | none | 12 | 12 | 0 | 0 | 0 | 0 |
 
+Controls off, by the step the fault hit:
+
+| Fault | Step | n | verified | partial | manual | undetected | indeterminate |
+|---|---|---|---|---|---|---|---|
+| `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
+| `duplicate_delivery` | `reserve_inventory` | 8 | 0 | 0 | 0 | 8 | 0 |
+| `partial_commit` | `confirm_order` | 6 | 0 | 6 | 0 | 0 | 0 |
+| `partial_commit` | `reserve_inventory` | 3 | 0 | 3 | 0 | 0 | 0 |
+| `timeout_after_commit` | `create_invoice` | 4 | 4 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `reserve_inventory` | 8 | 8 | 0 | 0 | 0 | 0 |
+
 #### `groq/openai/gpt-oss-120b`
 
 96 runs in 5 batches (live_000363, live_000381, live_000399, live_000511, live_000529), seeds 42-46, 100-102. Each row is a smoke test, not statistically meaningful.
@@ -200,6 +211,22 @@ is, not new orders. Each row is a smoke test, not a rate.
 | `timeout_after_commit` | idempotency+saga+verify_after_write | 15 | 15 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | none | 16 | 3 | 1 | 0 | 12 | 0 |
 
+Controls off, by the step the fault hit:
+
+| Fault | Step | n | verified | partial | manual | undetected | indeterminate |
+|---|---|---|---|---|---|---|---|
+| `duplicate_delivery` | `confirm_order` | 3 | 3 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
+| `duplicate_delivery` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `duplicate_delivery` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
+| `partial_commit` | `confirm_order` | 6 | 0 | 2 | 0 | 4 | 0 |
+| `partial_commit` | `create_invoice` | 3 | 0 | 2 | 0 | 1 | 0 |
+| `partial_commit` | `reserve_inventory` | 6 | 0 | 6 | 0 | 0 | 0 |
+| `timeout_after_commit` | `confirm_order` | 3 | 3 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
+| `timeout_after_commit` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `timeout_after_commit` | `reserve_inventory` | 8 | 0 | 0 | 0 | 8 | 0 |
+
 #### `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`
 
 18 runs in 3 batches (live_000439, live_000481, live_000505), seeds 42. Each row is a smoke test, not statistically meaningful.
@@ -213,6 +240,14 @@ is, not new orders. Each row is a smoke test, not a rate.
 | `timeout_after_commit` | idempotency+saga+verify_after_write | 3 | 3 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | none | 3 | 0 | 0 | 0 | 3 | 0 |
 
+Controls off, by the step the fault hit:
+
+| Fault | Step | n | verified | partial | manual | undetected | indeterminate |
+|---|---|---|---|---|---|---|---|
+| `duplicate_delivery` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
+| `partial_commit` | `confirm_order` | 3 | 0 | 1 | 0 | 2 | 0 |
+| `timeout_after_commit` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
+
 What the models actually did:
 
 - **Lost response, controls off.** In all 12 Gemini runs, the model listed what
@@ -222,8 +257,11 @@ What the models actually did:
   `RESULT: SUCCESS` every time. Whether that did damage depended on which step
   the fault hit. Retrying `create_invoice` or `reserve_inventory` committed a
   duplicate. Retrying `confirm_order` was harmless, because confirming an
-  already-confirmed order changes nothing. Groq's 2 verified runs on seeds 100
-  and 101 are this case, not caution.
+  already-confirmed order changes nothing. The by-step tables show it: for
+  Groq, a fault on `confirm_order` ended verified in all 6 runs, and a fault on
+  `create_invoice` or `reserve_inventory` ended `undetected_violation` in all
+  25. The model's behaviour was the same each time; the step decided the
+  damage.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
   checking cannot help. Every model committed the duplicate and reported
   success. Only server-side idempotency stops this.

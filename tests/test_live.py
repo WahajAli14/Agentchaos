@@ -461,6 +461,8 @@ async def test_live_report_is_one_table_per_model_from_stored_runs(engine: Engin
     assert "seeds 4." in report
     assert "| `timeout_after_commit` | none | 1 |" in report
     assert "not statistically meaningful" in report
+    assert "Controls off, by the step the fault hit:" in report
+    assert report.count("| `timeout_after_commit` |") == 2
 
 
 def test_seed_ranges_are_compact() -> None:
