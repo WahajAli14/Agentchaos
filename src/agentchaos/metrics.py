@@ -256,11 +256,9 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "llm_calls_per_verified_run": group["llm_calls"] / verified if verified else None,
                 "latency_p50_ms": percentile(latencies, 50),
                 "latency_p95_ms": percentile(latencies, 95),
-                "note": (
-                    f"smoke test, n={group['runs']}, not statistically meaningful"
-                    if group["runs"] < 20
-                    else f"n={group['runs']}"
-                )
+                # Every live run comes from a smoke batch, and the total mixes
+                # scenarios, so a large n here is still not a measurement.
+                "note": f"smoke test, n={group['runs']}, not statistically meaningful"
                 + (
                     f"; {group['model_output_error_runs']} of these ended when the provider"
                     " rejected the model's own output (counted)"
