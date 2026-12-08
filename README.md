@@ -170,9 +170,11 @@ make live-report                   # per-model tables of all stored live runs
 
 Every live run stored so far, generated with `make live-report` (2026-12-08).
 Counts come from the service databases, never from what the agent said.
-Models are never combined, and runs a provider cut short are left out. Seeds
-repeat across batches, so repeated batches measure how consistent each model
-is, not new orders. Each row is a smoke test, not a rate.
+Models are never combined. Runs a provider cut short (quota, outage) are left
+out; runs the provider ended because the model's own output was malformed are
+kept, since that is the model failing. Batches on repeated seeds show how
+consistent a model is. Batches on new seeds (each model's seeds are listed)
+test new orders and faulted steps. Each row is a smoke test, not a rate.
 
 #### `gemini/gemini-3.5-flash-lite`
 
