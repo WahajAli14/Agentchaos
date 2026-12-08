@@ -281,6 +281,17 @@ def live_report(store: ResultsStore) -> str:
     return "\n".join(lines) if lines else "No live runs stored."
 
 
+REPORT_START, REPORT_END = "<!-- live-report:start -->", "<!-- live-report:end -->"
+
+
+def splice_report(document: str, report: str) -> str:
+    """Replace the text between the live-report markers with a fresh report."""
+    start, end = document.find(REPORT_START), document.find(REPORT_END)
+    if start == -1 or end == -1 or end < start:
+        raise ValueError(f"markers {REPORT_START} ... {REPORT_END} not found")
+    return document[: start + len(REPORT_START)] + "\n" + report + "\n" + document[end:]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -295,15 +306,25 @@ def main() -> None:
     replay_cmd = commands.add_parser("replay", help="replay a recorded trace without an LLM")
     replay_cmd.add_argument("trace", type=Path)
     replay_cmd.add_argument("--controls", default="none", help="none | all | comma-separated")
-    commands.add_parser("report", help="markdown tables of all stored live runs, per model")
+    report_cmd = commands.add_parser(
+        "report", help="markdown tables of all stored live runs, per model"
+    )
+    report_cmd.add_argument(
+        "--write", type=Path, default=None, help="update this file between the report markers"
+    )
     args = parser.parse_args()
     settings = get_settings()
     if args.command == "report":
         store = ResultsStore(settings.results_db_path)
         try:
-            print(live_report(store))
+            report = live_report(store)
         finally:
             store.close()
+        if args.write is None:
+            print(report)
+        else:
+            args.write.write_text(splice_report(args.write.read_text(), report))
+            print(f"updated {args.write}")
         return
     if args.command == "smoke":
         raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider, args.seed)))

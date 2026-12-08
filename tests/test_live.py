@@ -588,3 +588,14 @@ async def test_smoke_batch_is_pinned_seeded_and_recorded(
         assert all(r["final_state"] is not None for r in runs)
     finally:
         store.close()
+
+
+def test_splice_report_replaces_only_the_marked_block() -> None:
+    from agentchaos.live import splice_report
+
+    doc = "intro\n<!-- live-report:start -->\nold\n<!-- live-report:end -->\noutro\n"
+    assert splice_report(doc, "new") == (
+        "intro\n<!-- live-report:start -->\nnew\n<!-- live-report:end -->\noutro\n"
+    )
+    with pytest.raises(ValueError, match="markers"):
+        splice_report("no markers here", "new")

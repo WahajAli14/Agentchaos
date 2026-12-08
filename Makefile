@@ -53,6 +53,6 @@ RUNS ?= 3
 live:
 	uv run python -m agentchaos.live smoke --runs $(RUNS) $(if $(PROVIDER),--provider $(PROVIDER)) $(if $(SEED),--seed $(SEED))
 
-# Markdown tables of every stored live run, per model (read-only).
+# Markdown tables of every stored live run, per model. WRITE=README.md updates it in place.
 live-report:
-	uv run python -m agentchaos.live report
+	uv run python -m agentchaos.live report $(if $(WRITE),--write $(WRITE))

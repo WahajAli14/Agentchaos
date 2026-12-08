@@ -164,6 +164,7 @@ make live RUNS=3
 make live RUNS=3 PROVIDER=gemini   # pin the batch to one provider
 make live RUNS=3 SEED=100          # start at another seed: new orders and faulted steps
 make live-report                   # per-model tables of all stored live runs
+make live-report WRITE=README.md   # refresh the tables below in place
 ```
 
 ### Live results, per model
@@ -176,6 +177,7 @@ kept, since that is the model failing. Batches on repeated seeds show how
 consistent a model is. Batches on new seeds (each model's seeds are listed)
 test new orders and faulted steps. Each row is a smoke test, not a rate.
 
+<!-- live-report:start -->
 #### `gemini/gemini-3.5-flash-lite`
 
 82 runs in 5 batches (live_000429, live_000445, live_000463, live_000487, live_000547), seeds 42-44, 100-102. Each row is a smoke test, not statistically meaningful.
@@ -254,6 +256,8 @@ Controls off, by the step the fault hit:
 | `duplicate_delivery` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
 | `partial_commit` | `confirm_order` | 3 | 0 | 1 | 0 | 2 | 0 |
 | `timeout_after_commit` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
+
+<!-- live-report:end -->
 
 What the models actually did:
 
