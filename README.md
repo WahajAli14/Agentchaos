@@ -203,32 +203,33 @@ Controls off, by the step the fault hit:
 
 #### `groq/openai/gpt-oss-120b`
 
-96 runs in 5 batches (live_000363, live_000381, live_000399, live_000511, live_000529), seeds 42-46, 100-102. Each row is a smoke test, not statistically meaningful.
-6 more runs were cut short by the provider and are excluded.
+108 runs in 6 batches (live_000363, live_000381, live_000399, live_000511, live_000529, live_000565), seeds 42-46, 100-102, 200-202. Each row is a smoke test, not statistically meaningful.
+1 of these runs ended when the provider rejected the model's own output (malformed tool call); they count as agent results.
+12 more runs were cut short by the provider and are excluded.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 17 | 17 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 17 | 3 | 1 | 0 | 13 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 20 | 20 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 20 | 5 | 2 | 0 | 13 | 0 |
 | `partial_commit` | idempotency+saga+verify_after_write | 16 | 0 | 16 | 0 | 0 | 0 |
 | `partial_commit` | none | 15 | 0 | 10 | 0 | 5 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 15 | 15 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 16 | 3 | 1 | 0 | 12 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 18 | 18 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 19 | 5 | 2 | 0 | 12 | 0 |
 
 Controls off, by the step the fault hit:
 
 | Fault | Step | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | `confirm_order` | 3 | 3 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | `confirm_order` | 5 | 5 | 0 | 0 | 0 | 0 |
 | `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
-| `duplicate_delivery` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `duplicate_delivery` | `create_order` | 2 | 0 | 2 | 0 | 0 | 0 |
 | `duplicate_delivery` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
 | `partial_commit` | `confirm_order` | 6 | 0 | 2 | 0 | 4 | 0 |
 | `partial_commit` | `create_invoice` | 3 | 0 | 2 | 0 | 1 | 0 |
 | `partial_commit` | `reserve_inventory` | 6 | 0 | 6 | 0 | 0 | 0 |
-| `timeout_after_commit` | `confirm_order` | 3 | 3 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `confirm_order` | 5 | 5 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
-| `timeout_after_commit` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `timeout_after_commit` | `create_order` | 2 | 0 | 2 | 0 | 0 | 0 |
 | `timeout_after_commit` | `reserve_inventory` | 8 | 0 | 0 | 0 | 8 | 0 |
 
 #### `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`
@@ -258,19 +259,19 @@ What the models actually did:
   up state right after the ambiguous call (`list_invoices`, `list_reservations`
   or `get_order`), found the write that had committed, and used it. It did so
   even on `confirm_order`, where a retry would have been harmless. In every
-  Groq (16) and Nemotron (3) trace, the model repeated the same call straight
+  Groq (19) and Nemotron (3) trace, the model repeated the same call straight
   away and reported `RESULT: SUCCESS`. Whether that did damage depended on
   which step the fault hit. Retrying `create_invoice` or `reserve_inventory`
   committed a duplicate; retrying `confirm_order` changed nothing, because the
   order was already confirmed. For Groq, `confirm_order` faults ended verified
-  in all 6 runs, and `create_invoice` or `reserve_inventory` faults ended
+  in all 10 runs, and `create_invoice` or `reserve_inventory` faults ended
   `undetected_violation` in all 25. On those two steps, a lost response left
   Gemini verified in 13 of 13 runs and Groq in 0 of 12.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
   looking up state cannot help, and no model tried. On `create_invoice` and
   `reserve_inventory` every model committed the duplicate and reported success
   (Gemini 13 of 13, Groq 13 of 13, Nemotron 3 of 3 `undetected_violation`). A
-  duplicate `confirm_order` changed nothing (5 runs, all verified). Only
+  duplicate `confirm_order` changed nothing (7 runs, all verified). Only
   server-side idempotency stops the harmful cases.
 - **Outage (`partial_commit`), controls off.** Behaviour varied between runs of
   the same model. Groq's model sometimes improvised: it released and re-made
@@ -279,7 +280,11 @@ What the models actually did:
   Nemotron twice reported `failed` honestly but left an orphaned reservation
   behind, so an agent saying "failed" does not mean the systems are
   consistent.
-- **All controls on.** Every timeout and duplicate run, for all three models,
+- **Malformed tool calls.** Once, Groq's model produced tool-call arguments
+  that were not valid JSON, and Groq rejected the request (HTTP 400
+  `tool_use_failed`). That is the model failing, so the run counts as an agent
+  result, judged by the databases like any other.
+- **All controls on.** All 72 timeout and duplicate runs, for all three models,
   ended `verified_recovery`. The models still sent duplicate requests while
   improvising (up to 5 in one run), but idempotency replayed them, so none
   committed.
@@ -289,11 +294,12 @@ price the estimate is $0.0010–0.0064 per run; Gemini and Nemotron have no
 list price configured, so no estimate is shown. Wall-clock time per run is
 3–127 s, mostly model latency and free-tier rate-limit waits.
 
-Two batches stopped early and are included only up to where they stopped:
-`live_000363` lost 6 of 18 runs to Groq HTTP 429 before the client honoured
-`Retry-After`. Those 6 are recorded as `provider_error` and excluded.
-`live_000429` (Gemini) stopped after 10 runs because a pinned batch did not
-wait out the per-minute limit. Both causes are fixed and covered by tests.
+Runs a provider cut short are left out; 12 so far, all Groq. `live_000363`
+lost 6 runs to HTTP 429 before the client honoured `Retry-After`, and
+`live_000565` lost 6 when the free key's daily limit ran out. Separately,
+`live_000429` (Gemini) stopped after 10 of 18 runs because a pinned batch did
+not wait out the per-minute limit; its 10 completed runs count. Both bugs are
+fixed and covered by tests.
 
 Every live run saves its tool-call trace to `data/traces/`. A trace can be
 replayed without an LLM, with different controls:
@@ -361,7 +367,7 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   API needs pay-as-you-go billing.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **Live results are three models with 3–17 runs per scenario,** on repeated
+- **Live results are three models with 3–20 runs per scenario,** on repeated
   seeds. They show the failure modes happen with real models and differ
   between them; they are not rates.
 
