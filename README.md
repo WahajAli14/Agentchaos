@@ -162,6 +162,7 @@ next run. API keys are only ever shown masked.
 AGENTCHAOS_LIVE_MODE_ENABLED=true   # in .env, plus one provider key
 make live RUNS=3
 make live RUNS=3 PROVIDER=gemini   # pin the batch to one provider
+make live RUNS=3 SEED=100          # start at another seed: new orders and faulted steps
 make live-report                   # per-model tables of all stored live runs
 ```
 
