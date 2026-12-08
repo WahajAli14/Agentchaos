@@ -265,6 +265,8 @@ class ProviderPool:
             if not member.provider.config.supports_tools:
                 member.healthy, member.disabled_reason = False, "disabled: no tool support"
                 continue
+            # The probe is a real request: count it, or the first runs can overrun the limit.
+            member.limiter.record()
             try:
                 reply = await member.provider.chat(PROBE_MESSAGES, [PROBE_TOOL])
             except LLMError as error:

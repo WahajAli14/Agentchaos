@@ -224,6 +224,9 @@ async def test_health_check_disables_failing_and_toolless_providers_with_reasons
     assert status["openrouter"]["reason"] == "disabled: no tool support"
     assert no_tools.calls == 0  # not probed
     assert status["gemini"]["healthy"] is True and status["gemini"]["reason"] is None
+    # Each probe is a real request and counts against the provider's rate limits.
+    assert status["gemini"]["rate_limit"]["used_last_minute"] == 1
+    assert status["openrouter"]["rate_limit"]["used_last_minute"] == 0  # not probed
     chosen = pool.select()
     assert chosen is not None and chosen.name == "gemini"
     assert [e["skipped"] for e in pool.failover_log()] == ["groq", "mistral", "openrouter"]
