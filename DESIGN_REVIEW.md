@@ -49,11 +49,26 @@ Each screen was captured in dark and light and reviewed against spec section 4.
 Verdicts: Invariants and Providers read as operational tables and pass.
 Settings is a plain read-only table; acceptable, not a showcase screen.
 
+## Round 3: Providers with stored live runs
+
+Captured by `make screenshots-live` (`providers-live-*.png`): the real API on a
+read-only copy of the local results database, with every provider key blank, so
+the live-model tables show the 208 stored live runs and no key, masked or not,
+can appear.
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 12 | Providers | The per-model totals dropped the "smoke test, not statistically meaningful" label once a model passed 20 runs, so Gemini's n=82 read like a measured rate. The total mixes scenarios and each scenario has 3–20 runs. | Every live model row is labelled a smoke test, whatever its n. |
+| 13 | Providers | Long per-model notes (excluded and model-output-error runs) wrap to four lines in the Sample column. | Accepted: the wording is what makes the exclusions auditable. |
+
+Verdict: passes. Each model's outcomes are compared one scenario at a time, and
+the denominator sits next to every count.
+
 ## Known gaps (not fixed)
 
-- Providers and the live-model table have only been seen with no key configured
-  (all providers disabled, no live runs). Their populated states are covered by
-  API tests, not by a screenshot.
+- The populated Providers screenshots come from a local database and are not
+  part of CI, which has no live runs. The populated state is covered there by
+  API tests.
 - On the Scenarios evidence table the longest config name (`idempotency_client_only`)
   touches the next column at 1440px.
 - Screens are designed for 1280px and wider only, as specified.

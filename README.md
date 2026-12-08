@@ -329,6 +329,9 @@ Providers lists each provider's health, masked key and rate-limit use, then the
 stored live runs per model. Two tables compare models one fault and controls
 setting at a time, and (controls off) one faulted step at a time. Models are
 never added together.
+`providers-live-dark.png` and `providers-live-light.png` show it with the
+stored live runs (`make screenshots-live`, a read-only copy of the results
+database, served with no provider key).
 
 ## Tracing
 

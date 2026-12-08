@@ -1,4 +1,4 @@
-.PHONY: setup dev api web test test-web e2e demo lint bench live live-report secrets
+.PHONY: setup dev api web test test-web e2e demo lint bench live live-report secrets screenshots-live
 
 # macOS can mark the editable-install .pth file hidden, which Python 3.12 then
 # skips; putting src on the path keeps `python -m agentchaos...` working anyway.
@@ -32,6 +32,11 @@ e2e:
 
 web:
 	cd web && npm run build
+
+# Screenshots of the Providers page with the stored live runs, from a read-only
+# copy of the local results database. Never passes a provider key to the server.
+screenshots-live:
+	cd web && npm run screenshots-live
 
 # Records the README demo GIF from a real run of the UI (needs ffmpeg).
 demo:

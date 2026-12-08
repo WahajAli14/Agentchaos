@@ -10,6 +10,7 @@
     "lint": "eslint src e2e && node scripts/lint-design.mjs",
     "test": "vitest run",
     "e2e": "npm run build && playwright test --grep-invert @demo",
+    "screenshots-live": "npm run build && playwright test -c playwright.live.config.ts",
     "demo": "npm run build && playwright test --grep @demo --output test-results/demo && bash scripts/make-gif.sh"
   },
   "dependencies": {
