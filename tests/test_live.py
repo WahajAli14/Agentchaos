@@ -16,6 +16,7 @@ from agentchaos.live import replay_trace, run_live, save_trace
 from agentchaos.live_agent import TOOLS, believed_outcome
 from agentchaos.llm import (
     LLMError,
+    LLMOutputError,
     LLMResponse,
     OpenAICompatibleProvider,
     ProviderConfig,
@@ -116,6 +117,26 @@ async def test_auth_error_is_not_retried() -> None:
         with pytest.raises(LLMError, match="HTTP 401"):
             await provider(client, []).chat([], [])
     assert route.call_count == 1
+
+
+@respx.mock
+async def test_malformed_tool_call_is_a_model_failure_not_a_provider_one() -> None:
+    body = {
+        "error": {
+            "message": "Failed to parse tool call arguments as JSON",
+            "code": "tool_use_failed",
+        }
+    }
+    route = respx.post(URL).mock(return_value=httpx.Response(400, json=body))
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMOutputError, match="tool_use_failed"):
+            await provider(client, []).chat([], [])
+    assert route.call_count == 1
+    respx.post(URL).mock(return_value=httpx.Response(400, json={"error": {"code": "bad"}}))
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMError) as error:
+            await provider(client, []).chat([], [])
+    assert not isinstance(error.value, LLMOutputError)
 
 
 def test_costs_are_two_separate_fields() -> None:
@@ -405,6 +426,44 @@ def test_retry_after_parsing() -> None:
     )
     assert retry_after_s({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}) is None
     assert retry_after_s({}) is None
+
+
+async def test_model_output_error_run_counts_while_quota_abort_does_not(engine: Engine) -> None:
+    from agentchaos.metrics import live_model_stats
+
+    class Malformed(NaiveModel):
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            if self.calls >= 2:
+                raise LLMOutputError("fake/naive-v1: HTTP 400: tool_use_failed")
+            return await super().chat(messages, tools)
+
+    class Throttled(NaiveModel):
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            if self.calls >= 2:
+                raise LLMError("fake/naive-v1: HTTP 429 after 6 attempts")
+            return await super().chat(messages, tools)
+
+    broken = await run_live(engine, Malformed(), RunConfig("live", seed=1, mode="live"))
+    kinds = [event["kind"] for event in engine.store.events(broken.run_id)]
+    assert "model_output_error" in kinds and "llm_error" not in kinds
+    outcome = engine.store.outcome(broken.run_id)
+    assert outcome is not None and outcome["agent_believed_outcome"] == "unknown"
+    await run_live(engine, Throttled(), RunConfig("live", seed=2, mode="live"))
+    [stats] = live_model_stats(engine.store)
+    assert stats["runs"] == 1 and stats["model_output_error_runs"] == 1
+    assert stats["provider_aborted_runs"] == 1
+    assert "rejected the model's own output (counted)" in stats["note"]
+
+
+def test_older_llm_error_records_are_split_by_their_error_text() -> None:
+    from agentchaos.llm import is_model_output_error
+
+    assert is_model_output_error('HTTP 400: {"error":{"code":"tool_use_failed"}}')
+    assert not is_model_output_error("HTTP 429 after 6 attempts")
 
 
 async def test_provider_error_is_recorded_and_kept_out_of_model_stats(engine: Engine) -> None:

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentchaos.llm import is_model_output_error
 from agentchaos.results.states import Classification
 from agentchaos.results.store import ResultsStore
 
@@ -158,7 +159,16 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     # Runs the LLM provider cut short (e.g. HTTP 429) say nothing about the agent.
     # They are counted, but kept out of the outcome counts and per-run averages.
-    aborted = store.run_ids_with_event("llm_error")
+    # A provider rejecting the model's own output (malformed tool-call JSON) is
+    # different: that is the model failing, so the run stays in. Older runs
+    # recorded it as llm_error; the stored error text tells them apart.
+    aborted: set[str] = set()
+    model_failed = store.run_ids_with_event("model_output_error")
+    for run_id, payload in store.event_payloads("llm_error"):
+        if is_model_output_error(str(payload.get("error", ""))):
+            model_failed.add(run_id)
+        else:
+            aborted.add(run_id)
     for run in store.list_runs():
         if run["mode"] != "live" or run["final_state"] is None:
             continue
@@ -177,6 +187,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "estimated_cost_usd": 0.0,
                 "latencies": [],
                 "provider_aborted_runs": 0,
+                "model_output_error_runs": 0,
                 "scenarios": {},
                 "steps": {},
             },
@@ -185,6 +196,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
             group["provider_aborted_runs"] += 1
             continue
         group["runs"] += 1
+        if run["run_id"] in model_failed:
+            group["model_output_error_runs"] += 1
         outcome = run["classification"] or INDETERMINATE
         group["outcomes"][outcome] += 1
         # Totals mix faults and controls; per scenario is the comparable view.
@@ -243,14 +256,22 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "llm_calls_per_verified_run": group["llm_calls"] / verified if verified else None,
                 "latency_p50_ms": percentile(latencies, 50),
                 "latency_p95_ms": percentile(latencies, 95),
-                "note": f"smoke test, n={group['runs']}, not statistically meaningful"
+                "note": (
+                    f"smoke test, n={group['runs']}, not statistically meaningful"
+                    if group["runs"] < 20
+                    else f"n={group['runs']}"
+                )
+                + (
+                    f"; {group['model_output_error_runs']} of these ended when the provider"
+                    " rejected the model's own output (counted)"
+                    if group["model_output_error_runs"]
+                    else ""
+                )
                 + (
                     f"; {group['provider_aborted_runs']} more cut short by the provider, excluded"
                     if group["provider_aborted_runs"]
                     else ""
-                )
-                if group["runs"] < 20
-                else f"n={group['runs']}",
+                ),
             }
         )
     return sorted(out, key=lambda g: (g["provider"], g["model"]))

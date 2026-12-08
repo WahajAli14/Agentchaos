@@ -241,6 +241,12 @@ def live_report(store: ResultsStore) -> str:
             f"seeds {seed_ranges(seeds.get(key, set()))}. "
             "Each row is a smoke test, not statistically meaningful.",
         ]
+        if model["model_output_error_runs"]:
+            lines.append(
+                f"{model['model_output_error_runs']} of these runs ended when the provider "
+                "rejected the model's own output (malformed tool call); they count as agent "
+                "results."
+            )
         if model["provider_aborted_runs"]:
             lines.append(
                 f"{model['provider_aborted_runs']} more runs were cut short by the provider "

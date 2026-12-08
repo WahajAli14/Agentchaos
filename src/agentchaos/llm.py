@@ -87,6 +87,22 @@ class LLMError(Exception):
     """A provider call failed after retries. Never contains a key."""
 
 
+class LLMOutputError(LLMError):
+    """The provider rejected the model's own output (e.g. malformed tool-call JSON).
+
+    Unlike quota or availability errors this says something about the model, so a
+    run ended this way still counts as an agent result.
+    """
+
+
+# Provider error codes meaning the model produced output that could not be used.
+MODEL_OUTPUT_ERROR_MARKERS = ("tool_use_failed",)
+
+
+def is_model_output_error(message: str) -> bool:
+    return any(marker in message for marker in MODEL_OUTPUT_ERROR_MARKERS)
+
+
 class LLMProvider(Protocol):
     @property
     def name(self) -> str: ...
@@ -171,7 +187,10 @@ class OpenAICompatibleProvider:
                 retry_after = retry_after_s(response.headers)
                 if response.status_code not in RETRYABLE:
                     detail = response.text[:300]
-                    raise LLMError(f"{self.name}/{self.model}: {last}: {detail}")
+                    message = f"{self.name}/{self.model}: {last}: {detail}"
+                    if is_model_output_error(detail):
+                        raise LLMOutputError(message)
+                    raise LLMError(message)
             if attempt < self._max_attempts:
                 # The provider knows when its limit resets; trust it over our guess.
                 backoff = self._backoff_s * 2 ** (attempt - 1)

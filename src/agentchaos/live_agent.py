@@ -23,7 +23,7 @@ from agentchaos.interfaces import (
     StepRequest,
     WorkflowSpec,
 )
-from agentchaos.llm import LLMError, LLMProvider
+from agentchaos.llm import LLMError, LLMOutputError, LLMProvider
 from agentchaos.proxy import Recorder
 from agentchaos.tracing import get_tracer
 
@@ -304,6 +304,12 @@ class LiveAgent:
                 span.set_attribute("agentchaos.turn", turn)
                 try:
                     reply = await self._provider.chat(messages, schemas)
+                except LLMOutputError as error:
+                    # The model's own output was unusable: an agent failure, not quota.
+                    span.set_attribute("agentchaos.model_output_error", True)
+                    self._recorder.emit("agent", "model_output_error", turn=turn, error=str(error))
+                    believed = "unknown"
+                    break
                 except LLMError as error:
                     span.set_attribute("agentchaos.llm_error", True)
                     self._recorder.emit("agent", "llm_error", turn=turn, error=str(error))

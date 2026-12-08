@@ -364,6 +364,16 @@ class ResultsStore:
         with self.engine.connect() as conn:
             return {row[0] for row in conn.execute(query)}
 
+    def event_payloads(self, kind: str) -> list[tuple[str, dict[str, Any]]]:
+        """(run_id, payload) for every event of one kind, in insertion order."""
+        query = (
+            select(run_events.c.run_id, run_events.c.payload)
+            .where(run_events.c.kind == kind)
+            .order_by(run_events.c.id)
+        )
+        with self.engine.connect() as conn:
+            return [(row[0], row[1]) for row in conn.execute(query)]
+
     def latest_batch_id(self) -> str | None:
         query = (
             select(runs.c.batch_id)
