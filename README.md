@@ -175,7 +175,7 @@ is, not new orders. Each row is a smoke test, not a rate.
 
 #### `gemini/gemini-3.5-flash-lite`
 
-64 runs in 4 batches (live_000429, live_000445, live_000463, live_000487). Each row is a smoke test, not statistically meaningful.
+64 runs in 4 batches (live_000429, live_000445, live_000463, live_000487), seeds 42-44. Each row is a smoke test, not statistically meaningful.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
@@ -188,21 +188,21 @@ is, not new orders. Each row is a smoke test, not a rate.
 
 #### `groq/openai/gpt-oss-120b`
 
-78 runs in 4 batches (live_000363, live_000381, live_000399, live_000511). Each row is a smoke test, not statistically meaningful.
+96 runs in 5 batches (live_000363, live_000381, live_000399, live_000511, live_000529), seeds 42-46, 100-102. Each row is a smoke test, not statistically meaningful.
 6 more runs were cut short by the provider and are excluded.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 14 | 14 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 14 | 1 | 1 | 0 | 12 | 0 |
-| `partial_commit` | idempotency+saga+verify_after_write | 13 | 0 | 13 | 0 | 0 | 0 |
-| `partial_commit` | none | 12 | 0 | 8 | 0 | 4 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 12 | 12 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 13 | 1 | 1 | 0 | 11 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 17 | 17 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 17 | 3 | 1 | 0 | 13 | 0 |
+| `partial_commit` | idempotency+saga+verify_after_write | 16 | 0 | 16 | 0 | 0 | 0 |
+| `partial_commit` | none | 15 | 0 | 10 | 0 | 5 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 15 | 15 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 16 | 3 | 1 | 0 | 12 | 0 |
 
 #### `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`
 
-18 runs in 3 batches (live_000439, live_000481, live_000505). Each row is a smoke test, not statistically meaningful.
+18 runs in 3 batches (live_000439, live_000481, live_000505), seeds 42. Each row is a smoke test, not statistically meaningful.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
@@ -218,9 +218,12 @@ What the models actually did:
 - **Lost response, controls off.** In all 12 Gemini runs, the model listed what
   existed after the ambiguous call (`list_invoices` or `list_reservations`),
   found the write that had committed, and used it. In every Groq and Nemotron
-  trace, the model repeated the same call straight away. That committed a
-  duplicate invoice or reservation in nearly every run, and the model still
-  reported `RESULT: SUCCESS`.
+  trace, the model repeated the same call straight away, and it reported
+  `RESULT: SUCCESS` every time. Whether that did damage depended on which step
+  the fault hit. Retrying `create_invoice` or `reserve_inventory` committed a
+  duplicate. Retrying `confirm_order` was harmless, because confirming an
+  already-confirmed order changes nothing. Groq's 2 verified runs on seeds 100
+  and 101 are this case, not caution.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
   checking cannot help. Every model committed the duplicate and reported
   success. Only server-side idempotency stops this.
@@ -312,7 +315,7 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   API needs pay-as-you-go billing.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **Live results are three models with 3–14 runs per scenario,** on repeated
+- **Live results are three models with 3–17 runs per scenario,** on repeated
   seeds. They show the failure modes happen with real models and differ
   between them; they are not rates.
 
