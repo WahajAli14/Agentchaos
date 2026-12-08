@@ -25,7 +25,7 @@ from agentchaos.controls import (
     SagaControl,
     VerifyAfterWriteControl,
 )
-from agentchaos.faults import make_policy
+from agentchaos.faults import ELIGIBLE_STEPS, FAULT_TYPES, make_policy
 from agentchaos.interfaces import (
     CallNext,
     ProxyRequest,
@@ -75,6 +75,18 @@ class RunConfig:
             raise ValueError(f"unknown controls: {sorted(unknown)}")
         if {"idempotency", "idempotency_client_only"} <= set(self.controls):
             raise ValueError("choose one of idempotency / idempotency_client_only")
+        if self.fault_type is not None and self.fault_type not in FAULT_TYPES:
+            raise ValueError(f"unknown fault type: {self.fault_type}")
+        # A step the fault cannot hit would store a faulted run where nothing fired.
+        if self.target_step is not None:
+            if self.fault_type is None:
+                raise ValueError("target_step needs a fault_type")
+            eligible = ELIGIBLE_STEPS[self.fault_type]
+            if self.target_step not in eligible:
+                raise ValueError(
+                    f"{self.fault_type} cannot target {self.target_step}; "
+                    f"eligible steps: {', '.join(eligible)}"
+                )
 
 
 @dataclass(frozen=True)

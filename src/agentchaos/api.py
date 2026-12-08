@@ -136,8 +136,6 @@ def create_app(
                 target_step=body.target_step,
                 batch_id="adhoc",
             )
-            if body.fault_type is not None and body.fault_type not in FAULT_TYPES:
-                raise ValueError(f"unknown fault type: {body.fault_type}")
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         async with lock:

@@ -195,8 +195,17 @@ async def test_api_runs_a_scenario_and_the_matrix(engine: Engine) -> None:
         assert fixed.json()["classification"] == "verified_recovery"
         detail = await client.get(f"/api/runs/{fixed.json()['run_id']}")
         assert detail.json()["run"]["batch_id"] == "adhoc"
-        for bad in ({"fault_type": "nope"}, {"controls": ["prayer"]}):
+        runs_before = len((await client.get("/api/runs")).json())
+        for bad in (
+            {"fault_type": "nope"},
+            {"controls": ["prayer"]},
+            # A step the fault cannot hit would store a "recovery" where nothing fired.
+            {"fault_type": "partial_commit", "target_step": "bogus"},
+            {"fault_type": "partial_commit", "target_step": "notify_customer"},
+            {"target_step": "create_invoice"},
+        ):
             assert (await client.post("/api/runs", json=bad)).status_code == 422
+        assert len((await client.get("/api/runs")).json()) == runs_before  # nothing stored
 
         batch = (await client.post("/api/benchmark", json={"seeds": 1})).json()["batch_id"]
         bench = (await client.get("/api/benchmark")).json()
