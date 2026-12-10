@@ -53,7 +53,7 @@ Settings is a plain read-only table; acceptable, not a showcase screen.
 
 Captured by `make screenshots-live` (`providers-live-*.png`): the real API on a
 read-only copy of the local results database, with every provider key blank, so
-the live-model tables show the 208 stored live runs and no key, masked or not,
+the live-model tables show every stored live run and no key, masked or not,
 can appear.
 
 | # | Screen | Finding | Fix |

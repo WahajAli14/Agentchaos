@@ -169,7 +169,7 @@ make live-report WRITE=README.md   # refresh the tables below in place
 
 ### Live results, per model
 
-Every live run stored so far, generated with `make live-report` (2026-12-08).
+Every live run stored so far, generated with `make live-report` (2026-12-11).
 Counts come from the service databases, never from what the agent said.
 Models are never combined. Runs a provider cut short (quota, outage) are left
 out; runs the provider ended because the model's own output was malformed are
@@ -180,45 +180,47 @@ test new orders and faulted steps. Each row is a smoke test, not a rate.
 <!-- live-report:start -->
 #### `gemini/gemini-3.5-flash-lite`
 
-82 runs in 5 batches (live_000429, live_000445, live_000463, live_000487, live_000547), seeds 42-44, 100-102. Each row is a smoke test, not statistically meaningful.
+100 runs in 6 batches (live_000429, live_000445, live_000463, live_000487, live_000547, live_000589), seeds 42-44, 100-102, 200-202. Each row is a smoke test, not statistically meaningful.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 13 | 13 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 15 | 2 | 0 | 0 | 13 | 0 |
-| `partial_commit` | idempotency+saga+verify_after_write | 12 | 0 | 12 | 0 | 0 | 0 |
-| `partial_commit` | none | 12 | 0 | 12 | 0 | 0 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 15 | 15 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 15 | 15 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 16 | 16 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 18 | 4 | 1 | 0 | 13 | 0 |
+| `partial_commit` | idempotency+saga+verify_after_write | 15 | 0 | 15 | 0 | 0 | 0 |
+| `partial_commit` | none | 15 | 0 | 15 | 0 | 0 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 18 | 18 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 18 | 17 | 1 | 0 | 0 | 0 |
 
 Controls off, by the step the fault hit:
 
 | Fault | Step | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | `confirm_order` | 2 | 2 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | `confirm_order` | 4 | 4 | 0 | 0 | 0 | 0 |
 | `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
+| `duplicate_delivery` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
 | `duplicate_delivery` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
-| `partial_commit` | `confirm_order` | 6 | 0 | 6 | 0 | 0 | 0 |
-| `partial_commit` | `create_invoice` | 2 | 0 | 2 | 0 | 0 | 0 |
+| `partial_commit` | `confirm_order` | 7 | 0 | 7 | 0 | 0 | 0 |
+| `partial_commit` | `create_invoice` | 4 | 0 | 4 | 0 | 0 | 0 |
 | `partial_commit` | `reserve_inventory` | 4 | 0 | 4 | 0 | 0 | 0 |
-| `timeout_after_commit` | `confirm_order` | 2 | 2 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `confirm_order` | 4 | 4 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | `create_invoice` | 4 | 4 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | `create_order` | 1 | 0 | 1 | 0 | 0 | 0 |
 | `timeout_after_commit` | `reserve_inventory` | 9 | 9 | 0 | 0 | 0 | 0 |
 
 #### `groq/openai/gpt-oss-120b`
 
-108 runs in 6 batches (live_000363, live_000381, live_000399, live_000511, live_000529, live_000565), seeds 42-46, 100-102, 200-202. Each row is a smoke test, not statistically meaningful.
-1 of these runs ended when the provider rejected the model's own output (malformed tool call); they count as agent results.
+126 runs in 7 batches (live_000363, live_000381, live_000399, live_000511, live_000529, live_000565, live_000607), seeds 42-46, 100-102, 200-202, 300-302. Each row is a smoke test, not statistically meaningful.
+2 of these runs ended when the provider rejected the model's own output (malformed tool call); they count as agent results.
 12 more runs were cut short by the provider and are excluded.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 20 | 20 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 20 | 5 | 2 | 0 | 13 | 0 |
-| `partial_commit` | idempotency+saga+verify_after_write | 16 | 0 | 16 | 0 | 0 | 0 |
-| `partial_commit` | none | 15 | 0 | 10 | 0 | 5 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 18 | 18 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 19 | 5 | 2 | 0 | 12 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 23 | 23 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 23 | 5 | 4 | 0 | 14 | 0 |
+| `partial_commit` | idempotency+saga+verify_after_write | 19 | 0 | 19 | 0 | 0 | 0 |
+| `partial_commit` | none | 18 | 0 | 13 | 0 | 5 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 21 | 21 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 22 | 5 | 4 | 0 | 13 | 0 |
 
 Controls off, by the step the fault hit:
 
@@ -226,77 +228,90 @@ Controls off, by the step the fault hit:
 |---|---|---|---|---|---|---|---|
 | `duplicate_delivery` | `confirm_order` | 5 | 5 | 0 | 0 | 0 | 0 |
 | `duplicate_delivery` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
-| `duplicate_delivery` | `create_order` | 2 | 0 | 2 | 0 | 0 | 0 |
-| `duplicate_delivery` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
-| `partial_commit` | `confirm_order` | 6 | 0 | 2 | 0 | 4 | 0 |
+| `duplicate_delivery` | `create_order` | 3 | 0 | 3 | 0 | 0 | 0 |
+| `duplicate_delivery` | `notify_customer` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `duplicate_delivery` | `reserve_inventory` | 10 | 0 | 0 | 0 | 10 | 0 |
+| `partial_commit` | `confirm_order` | 7 | 0 | 3 | 0 | 4 | 0 |
 | `partial_commit` | `create_invoice` | 3 | 0 | 2 | 0 | 1 | 0 |
-| `partial_commit` | `reserve_inventory` | 6 | 0 | 6 | 0 | 0 | 0 |
+| `partial_commit` | `reserve_inventory` | 8 | 0 | 8 | 0 | 0 | 0 |
 | `timeout_after_commit` | `confirm_order` | 5 | 5 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | `create_invoice` | 4 | 0 | 0 | 0 | 4 | 0 |
-| `timeout_after_commit` | `create_order` | 2 | 0 | 2 | 0 | 0 | 0 |
-| `timeout_after_commit` | `reserve_inventory` | 8 | 0 | 0 | 0 | 8 | 0 |
+| `timeout_after_commit` | `create_order` | 3 | 0 | 3 | 0 | 0 | 0 |
+| `timeout_after_commit` | `notify_customer` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `timeout_after_commit` | `reserve_inventory` | 9 | 0 | 0 | 0 | 9 | 0 |
 
 #### `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`
 
-18 runs in 3 batches (live_000439, live_000481, live_000505), seeds 42. Each row is a smoke test, not statistically meaningful.
+24 runs in 4 batches (live_000439, live_000481, live_000505, live_000583), seeds 42, 100. Each row is a smoke test, not statistically meaningful.
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 3 | 3 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 3 | 0 | 0 | 0 | 3 | 0 |
-| `partial_commit` | idempotency+saga+verify_after_write | 3 | 0 | 3 | 0 | 0 | 0 |
-| `partial_commit` | none | 3 | 0 | 1 | 0 | 2 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 3 | 3 | 0 | 0 | 0 | 0 |
-| `timeout_after_commit` | none | 3 | 0 | 0 | 0 | 3 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 4 | 4 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | none | 4 | 1 | 0 | 0 | 3 | 0 |
+| `partial_commit` | idempotency+saga+verify_after_write | 4 | 0 | 4 | 0 | 0 | 0 |
+| `partial_commit` | none | 4 | 0 | 2 | 0 | 2 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 4 | 4 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | none | 4 | 1 | 0 | 0 | 3 | 0 |
 
 Controls off, by the step the fault hit:
 
 | Fault | Step | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
+| `duplicate_delivery` | `confirm_order` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `duplicate_delivery` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
 | `partial_commit` | `confirm_order` | 3 | 0 | 1 | 0 | 2 | 0 |
+| `partial_commit` | `create_invoice` | 1 | 0 | 1 | 0 | 0 | 0 |
+| `timeout_after_commit` | `confirm_order` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `timeout_after_commit` | `create_invoice` | 3 | 0 | 0 | 0 | 3 | 0 |
 
 <!-- live-report:end -->
 
 What the models actually did:
 
-- **Lost response, controls off.** In all 15 Gemini runs, the model looked
-  up state right after the ambiguous call (`list_invoices`, `list_reservations`
-  or `get_order`), found the write that had committed, and used it. It did so
-  even on `confirm_order`, where a retry would have been harmless. In every
-  Groq (19) and Nemotron (3) trace, the model repeated the same call straight
-  away and reported `RESULT: SUCCESS`. Whether that did damage depended on
-  which step the fault hit. Retrying `create_invoice` or `reserve_inventory`
-  committed a duplicate; retrying `confirm_order` changed nothing, because the
-  order was already confirmed. For Groq, `confirm_order` faults ended verified
-  in all 10 runs, and `create_invoice` or `reserve_inventory` faults ended
-  `undetected_violation` in all 25. On those two steps, a lost response left
-  Gemini verified in 13 of 13 runs and Groq in 0 of 12.
+- **Lost response, controls off.** Gemini looked up state right after the
+  ambiguous call (`list_invoices`, `list_reservations` or `get_order`) in 17
+  of 18 runs, found the write that had committed, and used it. It did so even
+  on `confirm_order`, where a retry would have been harmless. Groq's model
+  repeated the same call straight away in all 22 runs and reported
+  `RESULT: SUCCESS`. Nemotron looked up state once (`confirm_order`,
+  `run_000583`) and repeated the call in the other 3. Whether a blind retry did
+  damage depended on the step. Retrying `create_invoice` or `reserve_inventory`
+  committed a duplicate; on those two steps Gemini ended verified in 13 of 13
+  runs, Groq in 0 of 13 and Nemotron in 0 of 3 (all `undetected_violation`).
+  Retrying `confirm_order` changed nothing, because the order was already
+  confirmed (Groq 5 of 5 verified). A lost `create_order` response is the
+  exception for every model: the order id was in the lost response, and no
+  tool finds an order without its id, so looking up was impossible. Gemini (1
+  run) and Groq (3) created the order again and left a duplicate behind
+  (`partial_recovery`). That gap is in the tools, not the model.
 - **Duplicate delivery, controls off.** The agent sees one normal `201`, so
-  looking up state cannot help, and no model tried. On `create_invoice` and
-  `reserve_inventory` every model committed the duplicate and reported success
-  (Gemini 13 of 13, Groq 13 of 13, Nemotron 3 of 3 `undetected_violation`). A
-  duplicate `confirm_order` changed nothing (7 runs, all verified). Only
-  server-side idempotency stops the harmful cases.
-- **Outage (`partial_commit`), controls off.** Behaviour varied between runs of
-  the same model. Groq's model sometimes improvised: it released and re-made
-  the reservation, voided and re-issued the invoice, and committed duplicates
-  nobody undid, using up to 34k tokens against about 6k for a clean run.
-  Nemotron twice reported `failed` honestly but left an orphaned reservation
-  behind, so an agent saying "failed" does not mean the systems are
-  consistent.
-- **Malformed tool calls.** Once, Groq's model produced tool-call arguments
-  that were not valid JSON, and Groq rejected the request (HTTP 400
-  `tool_use_failed`). That is the model failing, so the run counts as an agent
-  result, judged by the databases like any other.
-- **All controls on.** All 72 timeout and duplicate runs, for all three models,
-  ended `verified_recovery`. The models still sent duplicate requests while
-  improvising (up to 5 in one run), but idempotency replayed them, so none
-  committed.
+  looking up state cannot help, and no model tried (45 runs). On
+  `create_invoice` and `reserve_inventory` every model committed the duplicate
+  (Gemini 13 of 13, Groq 14 of 14, Nemotron 3 of 3 `undetected_violation`) and
+  reported success, except one Groq run whose output was malformed. A
+  duplicate `confirm_order` changed nothing (10 runs, all verified). Duplicates
+  on `create_order` and `notify_customer` were left behind but broke no
+  invariant (5 runs, `partial_recovery`). Only server-side idempotency stops
+  the harmful cases.
+- **Outage (`partial_commit`), controls off.** Gemini reported `failed` in all 15
+  runs, and every invariant still held. Groq's model sometimes improvised: it released
+  and re-made the reservation, voided and re-issued the invoice, and committed
+  duplicates nobody undid, using up to 34k tokens against about 6k for a clean
+  run. Groq (3 runs) and Nemotron (2) reported `failed` honestly but left an
+  orphaned reservation behind, so an agent saying "failed" does not mean the
+  systems are consistent.
+- **Malformed tool calls.** Twice (`run_000569`, `run_000615`), Groq's model
+  produced tool-call arguments that were not valid JSON, and Groq rejected the
+  request (HTTP 400 `tool_use_failed`). That is the model failing, so the run
+  counts as an agent result, judged by the databases like any other.
+- **All controls on.** All 86 timeout and duplicate runs, for all three models,
+  ended `verified_recovery`, with at most one duplicate request reaching a
+  service per run. In outage runs the models still sent duplicate requests
+  while improvising (up to 5 in one run), but idempotency replayed them, so
+  none committed in any run.
 
 Cost: $0 billed for every live run (free tiers). At Groq's configured list
-price the estimate is $0.0010–0.0064 per run; Gemini and Nemotron have no
+price the estimate is $0.0006–0.0064 per run; Gemini and Nemotron have no
 list price configured, so no estimate is shown. Wall-clock time per run is
 3–127 s, mostly model latency and free-tier rate-limit waits.
 
@@ -376,8 +391,8 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   API needs pay-as-you-go billing.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
-- **Live results are three models with 3–20 runs per scenario,** on few
-  distinct seeds (Groq 11, Gemini 6, Nemotron 1), so some faulted steps were
+- **Live results are three models with 4–23 runs per scenario,** on few
+  distinct seeds (Groq 14, Gemini 9, Nemotron 2), so some faulted steps were
   never tried for some models. They show the failure modes happen with real
   models and differ between them; they are not rates.
 
