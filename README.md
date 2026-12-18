@@ -397,6 +397,10 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   between providers are tested with fakes. Mistral is configured but not
   measured: its free plan no longer includes API access (HTTP 402), and the
   API needs pay-as-you-go billing.
+- **The tools cannot find every write.** No tool looks up an order without
+  its id or lists notifications, so after a lost `create_order` or
+  `notify_customer` response no model could check what had committed. The
+  tool set is kept fixed so live runs stay comparable (D59).
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
 - **Live results are three models with 5–26 runs per scenario,** on few
