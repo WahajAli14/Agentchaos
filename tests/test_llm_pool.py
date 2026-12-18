@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from agentchaos.config import Settings
-from agentchaos.llm import LLMError, LLMResponse, ProviderConfig, ToolCall
+from agentchaos.llm import LLMError, LLMQuotaError, LLMResponse, ProviderConfig, ToolCall
 from agentchaos.llm_pool import CircuitBreaker, ProviderPool, RateLimiter
 
 FAKE_KEY = "gsk_test0000000000000000abcd1234"  # not a real key
@@ -38,6 +38,7 @@ class FakeProvider:
         self.model = f"{name}-model"
         self.config = ProviderConfig(name, priority, self.model, tools, True, rpm=rpm, rpd=rpd)
         self.failing = False
+        self.quota_reset_s: float | None = None
         self.calls_tool = True
         self.calls = 0
 
@@ -45,6 +46,8 @@ class FakeProvider:
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
     ) -> LLMResponse:
         self.calls += 1
+        if self.quota_reset_s is not None:
+            raise LLMQuotaError(f"{self.name}: HTTP 429, quota", self.quota_reset_s)
         if self.failing:
             raise LLMError(f"{self.name}: HTTP 503 after 4 attempts")
         calls = (ToolCall("c", "ping", {}),) if self.calls_tool else ()
@@ -204,6 +207,38 @@ async def test_select_or_wait_waits_out_a_busy_minute_but_not_a_spent_day() -> N
     assert await pool.select_or_wait() is None
     assert slept == [45.0]
     assert pool.failover_log() == [{"skipped": "gemini", "reason": "rate limited", "chosen": None}]
+
+
+async def test_exhausted_quota_skips_the_provider_until_it_resets() -> None:
+    clock = Clock()
+    groq = FakeProvider("groq", 1)
+    pool = pool_of(groq, clock=clock)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.t += seconds
+
+    pool.sleep = sleep
+    routed = await pool.select_or_wait()
+    assert routed is not None
+    groq.quota_reset_s = 600
+    with pytest.raises(LLMQuotaError):
+        await routed.chat([], [])
+    # One cut-short run, then the batch stops instead of burning more runs.
+    assert await pool.select_or_wait() is None and slept == []
+    assert pool.failover_log()[-1] == {
+        "skipped": "groq",
+        "reason": "provider quota exhausted",
+        "chosen": None,
+    }
+    assert pool.status()[0]["quota_resets_in_s"] == 600
+    # Not a provider fault: the breaker stays closed.
+    assert pool.status()[0]["circuit"] == "closed"
+    groq.quota_reset_s = None
+    clock.t = 601
+    back = pool.select()
+    assert back is not None and (await back.chat([], [])).content == "ok"
 
 
 async def test_health_check_disables_failing_and_toolless_providers_with_reasons() -> None:

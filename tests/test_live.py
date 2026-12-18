@@ -403,7 +403,7 @@ async def test_429_waits_as_long_as_the_provider_says_capped() -> None:
         side_effect=[
             httpx.Response(429, headers={"retry-after": "12"}),
             httpx.Response(429, headers={"x-ratelimit-reset-tokens": "7.66s"}),
-            httpx.Response(429, headers={"retry-after": "600"}),
+            httpx.Response(429, headers={"retry-after": "150"}),  # 3 tries x 60 s left
             httpx.Response(429, headers={"x-ratelimit-reset-requests": "1m26.4s"}),
             httpx.Response(200, json=completion(content="done")),
         ]
@@ -413,6 +413,20 @@ async def test_429_waits_as_long_as_the_provider_says_capped() -> None:
         await provider(client, sleeps).chat([], [])
     # max(own backoff, provider hint), never more than 60 s per wait
     assert sleeps == [12.0, 7.66, 60.0, 60.0]
+
+
+@respx.mock
+async def test_429_that_outlasts_every_retry_fails_at_once() -> None:
+    from agentchaos.llm import LLMQuotaError
+
+    route = respx.post(URL).mock(return_value=httpx.Response(429, headers={"retry-after": "600"}))
+    sleeps: list[float] = []
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMQuotaError, match="resets in 600 s") as caught:
+            await provider(client, sleeps).chat([], [])
+    # A daily quota: 5 more tries of at most 60 s each cannot reach the reset.
+    assert route.call_count == 1 and sleeps == []
+    assert caught.value.retry_after_s == 600.0
 
 
 def test_retry_after_parsing() -> None:

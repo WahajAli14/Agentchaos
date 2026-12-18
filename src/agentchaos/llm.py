@@ -87,6 +87,14 @@ class LLMError(Exception):
     """A provider call failed after retries. Never contains a key."""
 
 
+class LLMQuotaError(LLMError):
+    """The provider's limit resets later than this client is willing to wait."""
+
+    def __init__(self, message: str, retry_after_s: float) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
 class LLMOutputError(LLMError):
     """The provider rejected the model's own output (e.g. malformed tool-call JSON).
 
@@ -191,6 +199,14 @@ class OpenAICompatibleProvider:
                     if is_model_output_error(detail):
                         raise LLMOutputError(message)
                     raise LLMError(message)
+            budget = self._max_wait_s * (self._max_attempts - attempt)
+            if attempt < self._max_attempts and retry_after is not None and retry_after > budget:
+                # Retrying cannot outlast the limit (e.g. a daily quota): stop now.
+                raise LLMQuotaError(
+                    f"{self.name}/{self.model}: {last}, limit resets in {retry_after:.0f} s, "
+                    f"longer than the {budget:.0f} s of retries left",
+                    retry_after,
+                )
             if attempt < self._max_attempts:
                 # The provider knows when its limit resets; trust it over our guess.
                 backoff = self._backoff_s * 2 ** (attempt - 1)

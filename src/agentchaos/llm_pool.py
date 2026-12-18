@@ -22,6 +22,7 @@ from agentchaos.config import Settings, mask_secret
 from agentchaos.llm import (
     LLMError,
     LLMProvider,
+    LLMQuotaError,
     LLMResponse,
     OpenAICompatibleProvider,
     ProviderConfig,
@@ -130,6 +131,8 @@ class Member:
     health_checked: bool = False
     calls: int = 0
     failures: int = 0
+    # Set when the provider says its limit resets later than we retry for.
+    blocked_until: float | None = None
 
 
 @dataclass
@@ -144,10 +147,14 @@ class RoutedProvider:
     """A pool member pinned for one run. Reports each call back to the pool."""
 
     def __init__(
-        self, member: Member, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+        self,
+        member: Member,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        now: Now = time.monotonic,
     ) -> None:
         self._member = member
         self._sleep = sleep
+        self._now = now
         self.name = member.provider.name
         self.model = member.provider.model
         self.config: ProviderConfig = member.provider.config
@@ -167,6 +174,11 @@ class RoutedProvider:
         member.calls += 1
         try:
             reply = await member.provider.chat(messages, tools)
+        except LLMQuotaError as error:
+            # Not a fault in the provider: skip it until its limit resets.
+            member.failures += 1
+            member.blocked_until = self._now() + error.retry_after_s
+            raise
         except LLMError:
             member.failures += 1
             member.breaker.record_failure()
@@ -289,6 +301,8 @@ class ProviderPool:
             return "no tool support"
         if not member.breaker.allow():
             return "circuit open"
+        if member.blocked_until is not None and self.now() < member.blocked_until:
+            return "provider quota exhausted"
         if not member.limiter.allow():
             return "rate limited"
         return None
@@ -310,7 +324,7 @@ class ProviderPool:
             self.failovers.append(
                 FailoverEvent(self.now(), name, reason, chosen.provider.name if chosen else None)
             )
-        return RoutedProvider(chosen, self.sleep) if chosen else None
+        return RoutedProvider(chosen, self.sleep, self.now) if chosen else None
 
     async def select_or_wait(self) -> RoutedProvider | None:
         """Like select(), but wait out a per-minute limit when nothing else is usable.
@@ -326,6 +340,7 @@ class ProviderPool:
                 for member in self.members
                 if member.healthy
                 and member.breaker.allow()
+                and self._skip_reason(member) != "provider quota exhausted"
                 and (wait := member.limiter.wait_s()) is not None
             ]
             if not waits:
@@ -348,6 +363,9 @@ class ProviderPool:
                 "masked_key": member.masked_key,
                 "supports_tools": member.provider.config.supports_tools,
                 "circuit": member.breaker.state,
+                "quota_resets_in_s": max(0.0, member.blocked_until - self.now())
+                if member.blocked_until is not None
+                else None,
                 "rate_limit": member.limiter.usage(),
                 "calls": member.calls,
                 "failures": member.failures,
@@ -370,6 +388,7 @@ class ProviderPool:
                 "masked_key": "",
                 "supports_tools": None,
                 "circuit": None,
+                "quota_resets_in_s": None,
                 "rate_limit": None,
                 "calls": 0,
                 "failures": 0,
