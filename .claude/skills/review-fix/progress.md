@@ -1,0 +1,36 @@
+# Review progress
+
+Updated by the review-fix skill. One line per area: status, date, outcome.
+
+## Backend
+
+- [x] `llm.py` (2026-12-25): fixed: a 200 with no completion crashed the batch (e587aba).
+- [x] `llm_pool.py` (2026-12-25): no defect found.
+- [x] `live.py` (2026-12-25): fixed: "stopping" did not stop the batch (a7070c5); run counts below 1 refused (f49eb17).
+- [x] `live_agent.py` (2026-12-25): fixed: verdict read from the first RESULT line, not the last (350f221).
+- [x] `controls.py` (2026-12-25): fixed: saga escalation counted as verified without reading state (964fc4a); dedupe store replayed a response for a different request (4ef3411, D63).
+- [x] `proxy.py` (2026-12-25): no defect; `response.json()` assumes JSON, which the in-process services always return.
+- [x] `engine.py` (2026-12-25): fixed: agent crash left a run "running" (7545cfa, D61); run id collision across processes (dae5a31).
+- [x] `metrics.py` (2026-12-25): fixed: unfinished runs counted in denominators (c73cd75).
+- [x] `invariants/order.py` (2026-12-25): added invoice_amount_matches_order (D60) and confirmed_order_references_its_records (D62).
+- [x] `services/base.py`, `services/orders.py` (2026-12-25): flaws are deliberate (documented); no defect.
+- [x] `api.py` (2026-12-25): no defect.
+- [x] `bench.py` (2026-12-25): seed count below 1 refused (f49eb17).
+- [ ] `services/inventory.py`, `services/billing.py`, `services/notifications.py`
+- [ ] `faults.py`, `scheduler.py`, `clock.py`, `ids.py`
+- [ ] `results/store.py`, `results/states.py`
+- [ ] `classifier.py`
+- [ ] `workflows/order.py`, `agent.py` (scripted agent)
+- [ ] `tracing.py`, `config.py`
+
+## Web
+
+- [x] `pages/ScenariosPage.tsx` (2026-12-25): fixed false empty states and column overflow (c9fb389, 3e62a0f).
+- [ ] `pages/RunsPage.tsx`, `pages/RunDetailPane.tsx`, `components/Timeline.tsx`, `lib/timeline.ts`
+- [ ] `pages/BenchmarkPage.tsx`, `pages/InvariantsPage.tsx`, `pages/ProvidersPage.tsx`, `pages/SettingsPage.tsx`
+- [ ] `lib/api.ts`, `lib/useKeys.ts`, `lib/format.ts`
+
+## Known, left alone
+
+- Two batches of the same kind started at the same moment could share a batch id. Needs simultaneous starts; not fixed.
+- Waiting on the user: a notification invariant would reclassify 5 stored `verified_recovery` Groq runs (D63).

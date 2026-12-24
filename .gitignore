@@ -28,3 +28,7 @@ playwright-report/
 test-results/
 
 .DS_Store
+
+# Claude Code: local settings and per-task working notes
+.claude/settings.local.json
+.claude/tasks/
