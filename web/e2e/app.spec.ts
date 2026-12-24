@@ -34,6 +34,8 @@ for (const theme of ["dark", "light"] as const) {
 
     await page.goto("/scenarios/timeout_after_commit");
     await expect(page.getByRole("button", { name: /Run scenario/ })).toBeVisible();
+    // The evidence panel loads separately; shoot it with the benchmark data in.
+    await expect(page.getByText("runs per controls config")).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/scenarios-${theme}.png` });
 
     await page.goto("/runs?batch=batch_000001");

@@ -64,11 +64,16 @@ can appear.
 Verdict: passes. Each model's outcomes are compared one scenario at a time, and
 the denominator sits next to every count.
 
+## Round 4: Scenarios evidence panel
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 14 | Scenarios | While the benchmark was still loading, or if the request failed, the evidence panel said "No benchmark runs for this scenario". The light screenshot had shown that false empty state since it was first taken, because the test only waited for the Run button. | Loading shows a skeleton and a failed request shows the error with a retry. The screenshot test now waits for the evidence table. |
+| 15 | Scenarios | `idempotency_client_only` ran into the next column at 1440px (listed as a known gap). | Config names wrap at underscores only (`<wbr>`), so no arbitrary Tailwind value is needed. |
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not
   part of CI, which has no live runs. The populated state is covered there by
   API tests.
-- On the Scenarios evidence table the longest config name (`idempotency_client_only`)
-  touches the next column at 1440px.
 - Screens are designed for 1280px and wider only, as specified.

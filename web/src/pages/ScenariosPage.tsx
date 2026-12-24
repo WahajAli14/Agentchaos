@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { OUTCOME_STYLE, OutcomeBadge } from "../components/OutcomeBadge";
@@ -151,7 +151,11 @@ export function ScenariosPage() {
             <h3 className="text-base font-semibold">
               What the latest benchmark batch shows for <span className="font-mono">{selected.fault_type}</span>
             </h3>
-            {evidence.length === 0 ? (
+            {bench.isPending ? (
+              <SkeletonBlock lines={6} />
+            ) : bench.isError ? (
+              <ErrorState error={bench.error} retry={() => bench.refetch()} />
+            ) : evidence.length === 0 ? (
               <EmptyState title="No benchmark runs for this scenario">
                 Run <Code>make bench</Code> or use Run matrix on the Benchmark screen.
               </EmptyState>
@@ -176,7 +180,7 @@ export function ScenariosPage() {
                         <td className="px-2 py-2 font-mono text-xs">
                           <Link className="text-accent hover:underline"
                             to={`/runs?batch=${bench.data?.batch_id}&fault=${cell.fault_type}&controls=${encodeURIComponent(cell.controls)}`}>
-                            {cell.controls.replace(/\+/g, " + ")}
+                            {breakAtUnderscores(cell.controls.replace(/\+/g, " + "))}
                           </Link>
                         </td>
                         <td className="num px-2 py-2 text-right">{cell.runs}</td>
@@ -218,4 +222,14 @@ export function ScenariosPage() {
       </div>
     </div>
   );
+}
+
+/** Lets long snake_case names (idempotency_client_only) wrap at underscores only. */
+function breakAtUnderscores(text: string) {
+  return text.split("_").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <>_<wbr /></>}
+      {part}
+    </Fragment>
+  ));
 }
