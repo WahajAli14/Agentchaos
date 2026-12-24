@@ -281,7 +281,7 @@ async def test_invariants_providers_and_settings_endpoints(engine: Engine) -> No
     ) as client:
         inv = (await client.get("/api/invariants")).json()
         by_name = {i["invariant"]: i for i in inv["invariants"]}
-        assert len(by_name) == 6 and inv["batch_id"].startswith("batch_")
+        assert len(by_name) == 7 and inv["batch_id"].startswith("batch_")
         single = by_name["single_invoice_per_confirmed_order"]
         assert single["description"] and single["runs_checked"] == 18
         assert single["violations"] == sum(c["violations"] for c in single["by_cell"])

@@ -27,8 +27,12 @@ OPS = (
 TOTAL = DEFAULT_ORDER_INPUT["quantity"] * DEFAULT_ORDER_INPUT["unit_price_cents"]
 
 
-async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[list[int], int]:
-    """Happy path, then `ops`. Returns the model's (issued invoice amounts, active reservations)."""
+async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[list[int], int, bool]:
+    """Happy path, then `ops`.
+
+    Returns the model's issued invoice amounts, active reservation count, and
+    whether the invoice and reservation the order was confirmed with are still live.
+    """
     spec = OrderWorkflow()
     async with cluster.client() as client:
         ctx = await run_workflow(spec, client, DEFAULT_ORDER_INPUT)
@@ -52,25 +56,34 @@ async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[list[int], int
                 reservations.append(r.json()["id"])
             elif op == "release_reservation" and reservations:
                 await client.post(f"http://inventory/reservations/{reservations.pop()}/release")
-    return [amount for _, amount in invoices], len(reservations)
+    originals_live = (
+        bool(invoices)
+        and invoices[0][0] == ctx["invoice_id"]
+        and bool(reservations)
+        and reservations[0] == ctx["reservation_id"]
+    )
+    return [amount for _, amount in invoices], len(reservations), originals_live
 
 
 @settings(max_examples=40, deadline=None)
 @given(ops=st.lists(st.sampled_from(OPS), max_size=8), seed=st.integers(0, 2**16))
 # One invoice left, but for the wrong total: only the amount invariant sees it.
 @example(ops=["void_invoice", "add_wrong_invoice"], seed=0)
+# Counts balance, but the order points at the released reservation.
+@example(ops=["release_reservation", "add_reservation"], seed=0)
 def test_violated_state_is_always_detected_and_never_verified(ops: list[str], seed: int) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         cluster = ServiceCluster(Path(tmp) / "services", seed=seed)
         store = ResultsStore(Path(tmp) / "results" / "results.db")
         try:
             cluster.reset(seed)
-            issued, active = asyncio.run(apply(cluster, ops))
+            issued, active, originals_live = asyncio.run(apply(cluster, ops))
             report = InvariantChecker(OrderWorkflow().invariants()).check(
                 cluster.ground_truth(), cluster.runtime.clock.now_ms()
             )
-            # Exactly one issued invoice, for the order total, and one active reservation.
-            assert report.passed == (issued == [TOTAL] and active == 1)
+            # Exactly one issued invoice, for the order total, and one active
+            # reservation, and they are the ones the order was confirmed with.
+            assert report.passed == (issued == [TOTAL] and active == 1 and originals_live)
 
             store.create_run(
                 "run",

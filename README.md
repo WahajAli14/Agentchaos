@@ -53,7 +53,7 @@ flowchart LR
   - `timeout_after_commit`: the request commits, the response is lost.
   - `duplicate_delivery`: the request is delivered twice, the agent sees one response.
   - `partial_commit`: earlier steps commit, then the next service is down for every attempt.
-- **Ground truth.** After every run, six invariants are checked against the
+- **Ground truth.** After every run, seven invariants are checked against the
   databases, never against API responses.
 - **Safety controls,** toggled per run:
   - *Idempotency keys*, with a client-side dedupe store and server-side support in the mocks.
@@ -115,7 +115,7 @@ Controls off against all three on:
   committed operations.
 - **Controls off, 9 of 20 are `partial_recovery`, not violations.** The fault
   hit `create_order` or `notify_customer`. The duplicate (a stray unconfirmed
-  order, or a second notification) breaks none of the six invariants, but it
+  order, or a second notification) breaks none of the seven invariants, but it
   is real leftover state, so the run is not reported as a clean recovery.
 - **Idempotency keys the server ignores change nothing.** Identical to no
   controls in all three columns. Idempotency needs server cooperation and

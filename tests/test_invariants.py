@@ -8,6 +8,7 @@ from agentchaos.interfaces import Invariant, WorkflowSpec
 from agentchaos.invariants import GroundTruth, InvariantChecker
 from agentchaos.invariants.order import (
     ConfirmedOrderHasInvoice,
+    ConfirmedOrderReferencesItsRecords,
     InvoiceAmountMatchesOrder,
     InvoiceHasReservation,
     NoOrphanedReservations,
@@ -22,8 +23,23 @@ from tests.conftest import run_workflow
 Row = dict[str, Any]
 
 
-def order(id: str = "o1", status: str = "confirmed", sku: str = "W", quantity: int = 3) -> Row:
-    return {"id": id, "status": status, "sku": sku, "quantity": quantity, "unit_price_cents": 500}
+def order(
+    id: str = "o1",
+    status: str = "confirmed",
+    sku: str = "W",
+    quantity: int = 3,
+    reservation_id: str | None = "r1",
+    invoice_id: str | None = "i1",
+) -> Row:
+    return {
+        "id": id,
+        "status": status,
+        "sku": sku,
+        "quantity": quantity,
+        "unit_price_cents": 500,
+        "reservation_id": reservation_id,
+        "invoice_id": invoice_id,
+    }
 
 
 def reservation(
@@ -59,7 +75,7 @@ def test_correct_state_passes_every_invariant() -> None:
     assert report.passed
     assert report.violations == ()
     assert set(report.violation_counts().values()) == {0}
-    assert len(report.results) == 6
+    assert len(report.results) == 7
 
 
 def test_empty_state_passes() -> None:
@@ -154,6 +170,41 @@ def test_invoice_amount_must_equal_order_total() -> None:
     assert inv.check(GroundTruth(invoices=[invoice(order_id="o9", amount_cents=1)]), 0).passed
 
 
+def test_confirmed_order_must_reference_its_own_live_records() -> None:
+    inv = ConfirmedOrderReferencesItsRecords()
+    assert inv.check(GOOD, 0).passed
+    # Confirmed with the old invoice after a void and re-issue: billing has an
+    # issued invoice for the order, but not the one the order points to.
+    reissued = GroundTruth(
+        orders=[order(invoice_id="i1")],
+        reservations=[reservation()],
+        invoices=[invoice("i1", status="void"), invoice("i2")],
+    )
+    result = inv.check(reissued, 0)
+    assert [v.detail for v in result.violations] == [
+        {"field": "invoice_id", "points_to": "i1", "problem": "invoice is void"}
+    ]
+    other_order = GroundTruth(
+        orders=[order(reservation_id="r2")],
+        reservations=[reservation(), reservation("r2", order_id="o2")],
+        invoices=[invoice()],
+    )
+    assert inv.check(other_order, 0).violations[0].detail == {
+        "field": "reservation_id",
+        "points_to": "r2",
+        "problem": "reservation belongs to order o2",
+    }
+    missing = GroundTruth(
+        orders=[order(reservation_id=None, invoice_id="nope")],
+        reservations=[reservation()],
+        invoices=[invoice()],
+    )
+    problems = {v.detail["problem"] for v in inv.check(missing, 0).violations}
+    assert problems == {"no reservation_id", "invoice nope does not exist"}
+    # Only confirmed orders make a promise about their records.
+    assert inv.check(GroundTruth(orders=[order(status="created", invoice_id=None)]), 0).passed
+
+
 def test_orphaned_reservation_only_after_grace_period() -> None:
     inv = NoOrphanedReservations(grace_ms=1000)
     truth = GroundTruth(
@@ -205,6 +256,7 @@ async def test_retried_invoice_is_caught_from_the_database(
         "no_invoice_without_reservation": 0,
         "no_confirmed_order_without_invoice": 0,
         "invoice_amount_matches_order": 0,
+        "confirmed_order_references_its_records": 0,
         "no_orphaned_reservations": 0,
     }
 

@@ -108,6 +108,52 @@ class ConfirmedOrderHasInvoice:
 
 
 @dataclass(frozen=True)
+class ConfirmedOrderReferencesItsRecords:
+    """A confirmed order points at its own issued invoice and active reservation.
+
+    The orders service trusts the caller and stores whatever ids confirm_order
+    is given, so an agent that voids and re-issues an invoice (or re-makes a
+    reservation) and then confirms with the old id passes every count-based check.
+    """
+
+    name: str = "confirmed_order_references_its_records"
+    description: str = (
+        "A confirmed order points at its own issued invoice and its own active reservation"
+    )
+
+    def check(self, truth: GroundTruth, now_ms: int) -> InvariantResult:
+        tables = {
+            "invoice": ({row["id"]: row for row in truth.invoices}, "issued"),
+            "reservation": ({row["id"]: row for row in truth.reservations}, "active"),
+        }
+        violations = []
+        for order in _confirmed_orders(truth):
+            for kind, (rows, live_status) in tables.items():
+                field = f"{kind}_id"
+                ref = order.get(field)
+                record = rows.get(ref) if ref else None
+                if not ref:
+                    problem = f"no {field}"
+                elif record is None:
+                    problem = f"{kind} {ref} does not exist"
+                elif record["order_id"] != order["id"]:
+                    problem = f"{kind} belongs to order {record['order_id']}"
+                elif record["status"] != live_status:
+                    problem = f"{kind} is {record['status']}"
+                else:
+                    continue
+                violations.append(
+                    Violation(
+                        self.name,
+                        "order",
+                        order["id"],
+                        {"field": field, "points_to": ref, "problem": problem},
+                    )
+                )
+        return InvariantResult(self.name, tuple(violations))
+
+
+@dataclass(frozen=True)
 class InvoiceAmountMatchesOrder:
     """An issued invoice bills exactly quantity x unit price of its order.
 
@@ -177,6 +223,7 @@ def order_invariants(
     ReservedStockMatchesConfirmedOrders,
     InvoiceHasReservation,
     ConfirmedOrderHasInvoice,
+    ConfirmedOrderReferencesItsRecords,
     InvoiceAmountMatchesOrder,
     NoOrphanedReservations,
 ]:
@@ -185,6 +232,7 @@ def order_invariants(
         ReservedStockMatchesConfirmedOrders(),
         InvoiceHasReservation(),
         ConfirmedOrderHasInvoice(),
+        ConfirmedOrderReferencesItsRecords(),
         InvoiceAmountMatchesOrder(),
         NoOrphanedReservations(grace_ms=orphan_grace_ms),
     )
