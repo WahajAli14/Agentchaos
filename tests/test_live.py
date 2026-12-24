@@ -632,6 +632,44 @@ async def test_smoke_batch_is_pinned_seeded_and_recorded(
         store.close()
 
 
+async def test_smoke_batch_stops_for_good_when_no_provider_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm_pool import ProviderPool, RoutedProvider
+    from agentchaos.results.store import ResultsStore
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    monkeypatch.setattr(
+        ProviderPool,
+        "from_settings",
+        classmethod(lambda cls, s, c: cls.from_providers([FreshNaiveModel()])),
+    )
+
+    async def no_probe(self: ProviderPool) -> None:
+        return None
+
+    monkeypatch.setattr(ProviderPool, "health_check", no_probe)
+    # Usable for two runs, then gone, then back (a circuit that half-opens later).
+    answers = iter([True, True, False])
+    original = ProviderPool.select_or_wait
+
+    async def flaky(self: ProviderPool) -> RoutedProvider | None:
+        return await original(self) if next(answers, True) else None
+
+    monkeypatch.setattr(ProviderPool, "select_or_wait", flaky)
+
+    assert await live.smoke(settings, 3, provider_name="fake") == 0
+    assert capsys.readouterr().err.count("no healthy provider left; stopping") == 1
+    store = ResultsStore(settings.results_db_path)
+    try:
+        assert len(store.list_runs()) == 2
+    finally:
+        store.close()
+
+
 def test_splice_report_replaces_only_the_marked_block() -> None:
     from agentchaos.live import splice_report
 

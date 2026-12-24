@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 from collections import Counter
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -125,40 +126,35 @@ async def smoke(
         batch_id = f"live_{store.count_runs() + 1:06d}"
         tally: dict[tuple[str, str, str], Counter[str]] = {}
         try:
-            for fault_type in FAULT_TYPES:
-                for controls in SMOKE_CONTROLS:
-                    label = controls_label(controls)
-                    for k in range(runs):
-                        # One provider per run; a failed provider is skipped next time.
-                        provider = await pool.select_or_wait()
-                        if provider is None:
-                            print("  no healthy provider left; stopping", file=sys.stderr)
-                            break
-                        model = f"{provider.name}/{provider.model}"
-                        summary = await run_live(
-                            engine,
-                            provider,
-                            RunConfig(
-                                scenario=f"live/{fault_type}/{label}",
-                                seed=start_seed + k,
-                                fault_type=fault_type,
-                                controls=controls,
-                                batch_id=batch_id,
-                                mode="live",
-                            ),
-                            data_dir / "traces",
-                        )
-                        outcome = (
-                            summary.classification.value
-                            if summary.classification
-                            else summary.state.value
-                        )
-                        if summary.trace and summary.trace[-1].get("believed_outcome") == (
-                            PROVIDER_ERROR
-                        ):
-                            outcome = f"provider_aborted ({outcome} in the databases)"
-                        tally.setdefault((model, fault_type, label), Counter())[outcome] += 1
-                        print(f"  {summary.run_id} {model} {fault_type} [{label}] -> {outcome}")
+            # One loop, so that running out of providers ends the whole batch.
+            for fault_type, controls, k in product(FAULT_TYPES, SMOKE_CONTROLS, range(runs)):
+                label = controls_label(controls)
+                # One provider per run; a failed provider is skipped next time.
+                provider = await pool.select_or_wait()
+                if provider is None:
+                    print("  no healthy provider left; stopping", file=sys.stderr)
+                    break
+                model = f"{provider.name}/{provider.model}"
+                summary = await run_live(
+                    engine,
+                    provider,
+                    RunConfig(
+                        scenario=f"live/{fault_type}/{label}",
+                        seed=start_seed + k,
+                        fault_type=fault_type,
+                        controls=controls,
+                        batch_id=batch_id,
+                        mode="live",
+                    ),
+                    data_dir / "traces",
+                )
+                outcome = (
+                    summary.classification.value if summary.classification else summary.state.value
+                )
+                if summary.trace and summary.trace[-1].get("believed_outcome") == (PROVIDER_ERROR):
+                    outcome = f"provider_aborted ({outcome} in the databases)"
+                tally.setdefault((model, fault_type, label), Counter())[outcome] += 1
+                print(f"  {summary.run_id} {model} {fault_type} [{label}] -> {outcome}")
         finally:
             engine.close()
             cluster.close()
