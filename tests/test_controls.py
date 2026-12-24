@@ -268,7 +268,7 @@ async def test_client_dedupe_answers_a_repeated_completed_operation(
 async def test_client_dedupe_refuses_a_different_request_under_the_same_key(
     tmp_path: Path,
 ) -> None:
-    # Live run_000367: the model sent a notification to a garbled order id, then
+    # Live run_000385: the model sent a notification to a garbled order id, then
     # the corrected one. The store replayed the first 201 for the second request,
     # so the correction was never sent and the agent was told it had been.
     recorder = _Events()

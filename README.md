@@ -310,18 +310,18 @@ What the models actually did:
   produced tool-call arguments that were not valid JSON, and Groq rejected the
   request (HTTP 400 `tool_use_failed`). That is the model failing, so the run
   counts as an agent result, judged by the databases like any other.
-- **Garbled ids.** In 6 runs Groq's model mistyped the order id when it sent
-  the confirmation (`ord_000109de08` for `ord_000109de88`; once
+- **Garbled ids.** In 5 runs Groq's model mistyped the order id when it sent
+  the confirmation (`ord_000109de00?` for `ord_000109de88`; once
   `ord_0001c38dreb? Actually order id is ord_0001c38dbe`). The notifications
   service accepts any order id, and no invariant covers notifications, so all
-  6 are stored as `verified_recovery`. In 5 of them, with controls on, the model
+  5 are stored as `verified_recovery`. In 4 of them, with controls on, the model
   then sent the corrected notification, and the client-side dedupe store
   answered it with the first call's `201` without sending it: the customer was
   never notified and the model was told it had been. The store now refuses a
   different request under the same key with a `422`, as the server does (D63).
   Stored runs keep the outcome they were recorded with.
 - **All controls on.** All 116 timeout and duplicate runs, for all three models,
-  ended `verified_recovery` (5 of them Groq runs with an undelivered
+  ended `verified_recovery` (4 of them Groq runs with an undelivered
   notification, above), with at most one duplicate request reaching a
   service per run. In outage runs the models still sent duplicate requests
   while improvising (up to 5 in one run), but idempotency replayed them, so
@@ -421,7 +421,7 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
 - **Notifications are barely checked.** No invariant covers them, the service
   accepts any order id, and `send_notification` always records the kind
   `order_confirmed`, even for a cancellation notice the model wrote. A
-  notification to a mistyped order id therefore passes (6 Groq runs, D63).
+  notification to a mistyped order id therefore passes (5 Groq runs, D63).
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
 - **Live results are three models with 5–29 runs per scenario,** on few
