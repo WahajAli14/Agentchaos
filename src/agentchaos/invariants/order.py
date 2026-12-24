@@ -108,6 +108,41 @@ class ConfirmedOrderHasInvoice:
 
 
 @dataclass(frozen=True)
+class InvoiceAmountMatchesOrder:
+    """An issued invoice bills exactly quantity x unit price of its order.
+
+    Billing accepts any amount, and a live model computes it itself, so a wrong
+    total would otherwise pass every other invariant.
+    """
+
+    name: str = "invoice_amount_matches_order"
+    description: str = "Every issued invoice bills quantity x unit price of its order"
+
+    def check(self, truth: GroundTruth, now_ms: int) -> InvariantResult:
+        orders = {order["id"]: order for order in truth.orders}
+        violations = []
+        for invoice in truth.invoices:
+            order = orders.get(invoice["order_id"])
+            if invoice["status"] != "issued" or order is None:
+                continue
+            total = order["quantity"] * order["unit_price_cents"]
+            if invoice["amount_cents"] != total:
+                violations.append(
+                    Violation(
+                        self.name,
+                        "invoice",
+                        invoice["id"],
+                        {
+                            "order_id": invoice["order_id"],
+                            "amount_cents": invoice["amount_cents"],
+                            "order_total_cents": total,
+                        },
+                    )
+                )
+        return InvariantResult(self.name, tuple(violations))
+
+
+@dataclass(frozen=True)
 class NoOrphanedReservations:
     """An active reservation older than the grace period whose order is not confirmed."""
 
@@ -142,6 +177,7 @@ def order_invariants(
     ReservedStockMatchesConfirmedOrders,
     InvoiceHasReservation,
     ConfirmedOrderHasInvoice,
+    InvoiceAmountMatchesOrder,
     NoOrphanedReservations,
 ]:
     return (
@@ -149,5 +185,6 @@ def order_invariants(
         ReservedStockMatchesConfirmedOrders(),
         InvoiceHasReservation(),
         ConfirmedOrderHasInvoice(),
+        InvoiceAmountMatchesOrder(),
         NoOrphanedReservations(grace_ms=orphan_grace_ms),
     )

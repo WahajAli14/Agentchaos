@@ -8,6 +8,7 @@ from agentchaos.interfaces import Invariant, WorkflowSpec
 from agentchaos.invariants import GroundTruth, InvariantChecker
 from agentchaos.invariants.order import (
     ConfirmedOrderHasInvoice,
+    InvoiceAmountMatchesOrder,
     InvoiceHasReservation,
     NoOrphanedReservations,
     ReservedStockMatchesConfirmedOrders,
@@ -22,7 +23,7 @@ Row = dict[str, Any]
 
 
 def order(id: str = "o1", status: str = "confirmed", sku: str = "W", quantity: int = 3) -> Row:
-    return {"id": id, "status": status, "sku": sku, "quantity": quantity}
+    return {"id": id, "status": status, "sku": sku, "quantity": quantity, "unit_price_cents": 500}
 
 
 def reservation(
@@ -38,8 +39,10 @@ def reservation(
     }
 
 
-def invoice(id: str = "i1", order_id: str = "o1", status: str = "issued") -> Row:
-    return {"id": id, "order_id": order_id, "status": status}
+def invoice(
+    id: str = "i1", order_id: str = "o1", status: str = "issued", amount_cents: int = 1500
+) -> Row:
+    return {"id": id, "order_id": order_id, "status": status, "amount_cents": amount_cents}
 
 
 def stock(reserved: int) -> Row:
@@ -56,7 +59,7 @@ def test_correct_state_passes_every_invariant() -> None:
     assert report.passed
     assert report.violations == ()
     assert set(report.violation_counts().values()) == {0}
-    assert len(report.results) == 5
+    assert len(report.results) == 6
 
 
 def test_empty_state_passes() -> None:
@@ -128,6 +131,29 @@ def test_confirmed_order_without_invoice() -> None:
     assert inv.check(GroundTruth(orders=[order(status="created")]), 0).passed
 
 
+def test_invoice_amount_must_equal_order_total() -> None:
+    inv = InvoiceAmountMatchesOrder()
+    assert inv.check(GOOD, 0).passed
+    # A live model computes the amount itself; a wrong total is a wrong invoice.
+    wrong = GroundTruth(orders=[order()], invoices=[invoice(amount_cents=500)])
+    result = inv.check(wrong, 0)
+    assert result.violations[0].entity_id == "i1"
+    assert result.violations[0].detail == {
+        "order_id": "o1",
+        "amount_cents": 500,
+        "order_total_cents": 1500,
+    }
+    # Unconfirmed orders count too: the customer was billed either way.
+    assert not inv.check(
+        GroundTruth(orders=[order(status="created")], invoices=[invoice(amount_cents=1)]), 0
+    ).passed
+    # A voided invoice is history; an invoice for an unknown order is another invariant's job.
+    assert inv.check(
+        GroundTruth(orders=[order()], invoices=[invoice(status="void", amount_cents=1)]), 0
+    ).passed
+    assert inv.check(GroundTruth(invoices=[invoice(order_id="o9", amount_cents=1)]), 0).passed
+
+
 def test_orphaned_reservation_only_after_grace_period() -> None:
     inv = NoOrphanedReservations(grace_ms=1000)
     truth = GroundTruth(
@@ -178,6 +204,7 @@ async def test_retried_invoice_is_caught_from_the_database(
         "reserved_stock_matches_confirmed_orders": 0,
         "no_invoice_without_reservation": 0,
         "no_confirmed_order_without_invoice": 0,
+        "invoice_amount_matches_order": 0,
         "no_orphaned_reservations": 0,
     }
 
