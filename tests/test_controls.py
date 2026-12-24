@@ -257,3 +257,67 @@ async def test_client_dedupe_answers_a_repeated_completed_operation(
     await control.around_call(read, downstream)
     assert "Idempotency-Key" not in seen[-1].headers
     dedupe.close()
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.emitted: list[tuple[str, dict[str, Any]]] = []
+
+    def emit(self, lane: str, kind: str, **payload: Any) -> None:
+        self.emitted.append((kind, payload))
+
+
+async def test_saga_escalation_is_verified_only_when_state_was_read() -> None:
+    from agentchaos.controls import SagaControl
+    from agentchaos.interfaces import WorkflowFailure
+    from agentchaos.workflows.order import OrderWorkflow
+
+    async def outage(request: ProxyRequest) -> ProxyResponse:
+        # Compensations and state reads all fail: nothing about state is known.
+        return ProxyResponse(503, None)
+
+    recorder = _Events()
+    saga = SagaControl(OrderWorkflow(), recorder, "run_x")  # type: ignore[arg-type]
+    failure = WorkflowFailure(
+        context={
+            "customer_id": "cust_acme",
+            "order_id": "ord_1",
+            "reservation_id": "res_1",
+            "invoice_id": "inv_1",
+        },
+        completed_steps=["create_order", "reserve_inventory", "create_invoice", "confirm_order"],
+        failed_step="notify_customer",
+    )
+    await saga.on_workflow_failed(failure, outage)
+    escalation = next(p for kind, p in recorder.emitted if kind == "escalation")
+    assert escalation["verified"] is False
+    assert set(escalation["unverifiable"]) == {
+        "create_order",
+        "reserve_inventory",
+        "create_invoice",
+        "confirm_order",
+    }
+
+
+async def test_saga_checks_state_for_a_step_it_cannot_compensate() -> None:
+    from agentchaos.controls import SagaControl
+    from agentchaos.interfaces import WorkflowFailure
+    from agentchaos.workflows.order import OrderWorkflow
+
+    async def confirmed(request: ProxyRequest) -> ProxyResponse:
+        return ProxyResponse(200, {"id": "ord_1", "status": "confirmed"})
+
+    recorder = _Events()
+    saga = SagaControl(OrderWorkflow(), recorder, "run_x")  # type: ignore[arg-type]
+    failure = WorkflowFailure(
+        context={"order_id": "ord_1"},
+        completed_steps=["confirm_order"],
+        failed_step="notify_customer",
+    )
+    await saga.on_workflow_failed(failure, confirmed)
+    escalation = next(p for kind, p in recorder.emitted if kind == "escalation")
+    # The confirmed order was read back, so the escalation rests on actual state.
+    assert escalation["verified"] is True
+    assert escalation["leftover"] == [
+        {"step": "confirm_order", "reason": "no compensation defined"}
+    ]

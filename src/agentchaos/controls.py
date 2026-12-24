@@ -205,6 +205,9 @@ class SagaControl(BaseControl):
 
     async def on_workflow_failed(self, failure: WorkflowFailure, send: CallNext) -> None:
         still_live: list[dict[str, Any]] = []
+        # Steps whose state could not be read: an escalation is only verified
+        # if it rests on actual state for every step it reports (D26).
+        unverifiable: list[str] = []
         for name in reversed(list(failure.completed_steps)):
             step = _step(self._spec, name)
             request = step.compensation(dict(failure.context)) if step.compensation else None
@@ -212,7 +215,11 @@ class SagaControl(BaseControl):
                 self._recorder.emit(
                     "agent", "control_compensation", step=name, status=None, skipped=True
                 )
-                still_live.append({"step": name, "reason": "no compensation defined"})
+                queried, found = await _find_committed(step, failure.context, self._run_id, send)
+                if not queried:
+                    unverifiable.append(name)
+                if not queried or found is not None:
+                    still_live.append({"step": name, "reason": "no compensation defined"})
                 continue
             status: int | None = None
             for attempt in range(1, self._max_attempts + 1):
@@ -225,6 +232,8 @@ class SagaControl(BaseControl):
             # Confirm from actual state that the compensation took effect.
             queried, found = await _find_committed(step, failure.context, self._run_id, send)
             undone = queried and found is None
+            if not queried:
+                unverifiable.append(name)
             self._recorder.emit(
                 "agent",
                 "control_compensation",
@@ -241,10 +250,10 @@ class SagaControl(BaseControl):
             self._recorder.emit(
                 "agent",
                 "escalation",
-                verified=True,
+                verified=not unverifiable,
                 source=self.name,
                 failed_step=failure.failed_step,
                 leftover=still_live,
-                unverifiable=[],
+                unverifiable=unverifiable,
                 message="Compensation did not undo every committed step; a person must decide.",
             )
