@@ -203,12 +203,18 @@ def test_dedupe_store_survives_reopen_and_resets(tmp_path: Path) -> None:
     path = tmp_path / "dedupe.db"
     store = DedupeStore(path)
     assert store.get("k") is None
-    store.put("k", ProxyResponse(201, {"id": "inv_1"}))
+    store.put("k", "hash_a", ProxyResponse(201, {"id": "inv_1"}))
     store.close()
     reopened = DedupeStore(path)
     hit = reopened.get("k")
     assert hit is not None
-    assert (hit.status_code, hit.body, hit.source) == (201, {"id": "inv_1"}, "dedupe_store")
+    remembered_hash, response = hit
+    assert remembered_hash == "hash_a"
+    assert (response.status_code, response.body, response.source) == (
+        201,
+        {"id": "inv_1"},
+        "dedupe_store",
+    )
     reopened.reset()
     assert reopened.get("k") is None
     reopened.close()
@@ -256,6 +262,46 @@ async def test_client_dedupe_answers_a_repeated_completed_operation(
     answers.append(ProxyResponse(200, []))
     await control.around_call(read, downstream)
     assert "Idempotency-Key" not in seen[-1].headers
+    dedupe.close()
+
+
+async def test_client_dedupe_refuses_a_different_request_under_the_same_key(
+    tmp_path: Path,
+) -> None:
+    # Live run_000367: the model sent a notification to a garbled order id, then
+    # the corrected one. The store replayed the first 201 for the second request,
+    # so the correction was never sent and the agent was told it had been.
+    recorder = _Events()
+    dedupe = DedupeStore(tmp_path / "d.db")
+    control = IdempotencyControl("idempotency", "w:1", dedupe, recorder)  # type: ignore[arg-type]
+    seen: list[ProxyRequest] = []
+
+    async def downstream(request: ProxyRequest) -> ProxyResponse:
+        seen.append(request)
+        return ProxyResponse(201, {"id": f"ntf_{len(seen)}"})
+
+    def notify(order_id: str) -> ProxyRequest:
+        body = {"order_id": order_id, "kind": "order_confirmed", "message": "ok"}
+        return ProxyRequest(
+            "run_1",
+            "notify_customer",
+            1,
+            StepRequest("notifications", "POST", "/notifications", json=body),
+        )
+
+    await control.around_call(notify("ord_typo"), downstream)
+    corrected = await control.around_call(notify("ord_real"), downstream)
+    assert len(seen) == 1  # same key, so it is still not sent twice...
+    # ...but the agent is told the truth, as the server would tell it.
+    assert corrected.status_code == 422 and not corrected.ok
+    assert corrected.body == {"error": "idempotency_key_reused_with_different_request"}
+    assert (
+        "control_dedupe_conflict",
+        {"step": "notify_customer", "key": idempotency_key("w:1", "notify_customer")},
+    ) in recorder.emitted
+    # An identical retry is still answered from the store.
+    again = await control.around_call(notify("ord_typo"), downstream)
+    assert again.status_code == 201 and again.source == "dedupe_store" and len(seen) == 1
     dedupe.close()
 
 

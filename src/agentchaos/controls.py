@@ -11,6 +11,7 @@ What they do not promise:
 """
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,9 @@ class DedupeStore:
             "completed_operations",
             self._metadata,
             Column("key", String, primary_key=True),
+            # What was sent under the key, so a different request is not answered
+            # with another request's response.
+            Column("request_hash", String, nullable=False),
             Column("status_code", Integer, nullable=False),
             Column("body", JSON, nullable=True),
         )
@@ -59,23 +63,35 @@ class DedupeStore:
         self._metadata.drop_all(self._engine)
         self._metadata.create_all(self._engine)
 
-    def get(self, key: str) -> ProxyResponse | None:
+    def get(self, key: str) -> tuple[str, ProxyResponse] | None:
+        """The request hash stored under `key` and its response, if any."""
         with self._engine.connect() as conn:
             row = conn.execute(select(self._table).where(self._table.c.key == key)).first()
         if row is None:
             return None
-        return ProxyResponse(row.status_code, row.body, source="dedupe_store")
+        return row.request_hash, ProxyResponse(row.status_code, row.body, source="dedupe_store")
 
-    def put(self, key: str, response: ProxyResponse) -> None:
+    def put(self, key: str, request_hash: str, response: ProxyResponse) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 insert(self._table).values(
-                    key=key, status_code=response.status_code, body=response.body
+                    key=key,
+                    request_hash=request_hash,
+                    status_code=response.status_code,
+                    body=response.body,
                 )
             )
 
     def close(self) -> None:
         self._engine.dispose()
+
+
+def step_request_hash(request: ProxyRequest) -> str:
+    req = request.request
+    canonical = json.dumps(
+        [req.service, req.method, req.path, req.json, req.params], sort_keys=True, default=str
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def idempotency_key(scope: str, step: str) -> str:
@@ -101,10 +117,22 @@ class IdempotencyControl(BaseControl):
         if request.purpose != "step" or request.request.method == "GET":
             return await call_next(request)
         key = idempotency_key(self._scope, request.step)
+        rhash = step_request_hash(request)
         remembered = self._store.get(key)
         if remembered is not None:
+            remembered_hash, response = remembered
+            if remembered_hash != rhash:
+                # Same operation key, different request: refuse, as the server does.
+                # Replaying the stored response would report a request that was
+                # never sent as done.
+                self._recorder.emit("agent", "control_dedupe_conflict", step=request.step, key=key)
+                return ProxyResponse(
+                    422,
+                    {"error": "idempotency_key_reused_with_different_request"},
+                    source="dedupe_store",
+                )
             self._recorder.emit("agent", "control_dedupe_hit", step=request.step, key=key)
-            return remembered
+            return response
         keyed = ProxyRequest(
             request.run_id,
             request.step,
@@ -116,7 +144,7 @@ class IdempotencyControl(BaseControl):
         )
         response = await call_next(keyed)
         if response.ok:
-            self._store.put(key, response)
+            self._store.put(key, rhash, response)
         return response
 
 
