@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from agentchaos.invariants import InvariantChecker
@@ -17,24 +17,33 @@ from agentchaos.services.cluster import ServiceCluster
 from agentchaos.workflows.order import DEFAULT_ORDER_INPUT, OrderWorkflow
 from tests.conftest import run_workflow
 
-OPS = ("add_invoice", "void_invoice", "add_reservation", "release_reservation")
+OPS = (
+    "add_invoice",
+    "add_wrong_invoice",
+    "void_invoice",
+    "add_reservation",
+    "release_reservation",
+)
+TOTAL = DEFAULT_ORDER_INPUT["quantity"] * DEFAULT_ORDER_INPUT["unit_price_cents"]
 
 
-async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[int, int]:
-    """Happy path, then `ops`. Returns the model's (issued invoices, active reservations)."""
+async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[list[int], int]:
+    """Happy path, then `ops`. Returns the model's (issued invoice amounts, active reservations)."""
     spec = OrderWorkflow()
     async with cluster.client() as client:
         ctx = await run_workflow(spec, client, DEFAULT_ORDER_INPUT)
-        invoices, reservations = [ctx["invoice_id"]], [ctx["reservation_id"]]
+        invoices = [(ctx["invoice_id"], TOTAL)]
+        reservations = [ctx["reservation_id"]]
         for op in ops:
-            if op == "add_invoice":
+            if op in ("add_invoice", "add_wrong_invoice"):
+                amount = TOTAL if op == "add_invoice" else TOTAL - 1
                 r = await client.post(
                     "http://billing/invoices",
-                    json={"order_id": ctx["order_id"], "amount_cents": 7500},
+                    json={"order_id": ctx["order_id"], "amount_cents": amount},
                 )
-                invoices.append(r.json()["id"])
+                invoices.append((r.json()["id"], amount))
             elif op == "void_invoice" and invoices:
-                await client.post(f"http://billing/invoices/{invoices.pop()}/void")
+                await client.post(f"http://billing/invoices/{invoices.pop()[0]}/void")
             elif op == "add_reservation":
                 r = await client.post(
                     "http://inventory/reservations",
@@ -43,11 +52,13 @@ async def apply(cluster: ServiceCluster, ops: list[str]) -> tuple[int, int]:
                 reservations.append(r.json()["id"])
             elif op == "release_reservation" and reservations:
                 await client.post(f"http://inventory/reservations/{reservations.pop()}/release")
-    return len(invoices), len(reservations)
+    return [amount for _, amount in invoices], len(reservations)
 
 
 @settings(max_examples=40, deadline=None)
 @given(ops=st.lists(st.sampled_from(OPS), max_size=8), seed=st.integers(0, 2**16))
+# One invoice left, but for the wrong total: only the amount invariant sees it.
+@example(ops=["void_invoice", "add_wrong_invoice"], seed=0)
 def test_violated_state_is_always_detected_and_never_verified(ops: list[str], seed: int) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         cluster = ServiceCluster(Path(tmp) / "services", seed=seed)
@@ -58,7 +69,8 @@ def test_violated_state_is_always_detected_and_never_verified(ops: list[str], se
             report = InvariantChecker(OrderWorkflow().invariants()).check(
                 cluster.ground_truth(), cluster.runtime.clock.now_ms()
             )
-            assert report.passed == (issued == 1 and active == 1)
+            # Exactly one issued invoice, for the order total, and one active reservation.
+            assert report.passed == (issued == [TOTAL] and active == 1)
 
             store.create_run(
                 "run",
