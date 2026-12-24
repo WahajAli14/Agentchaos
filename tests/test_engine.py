@@ -243,3 +243,21 @@ async def test_an_agent_that_crashes_still_leaves_a_finished_run(engine: Engine)
     outcome = engine.store.outcome(run_id)
     assert outcome is not None and outcome["agent_believed_outcome"] == "agent_crashed"
     assert caught.value.summary.classification is C.PARTIAL_RECOVERY
+
+
+async def test_run_id_taken_by_another_process_is_skipped(engine: Engine) -> None:
+    # Another process (the API, a CLI batch) stored a run under the id this
+    # engine would pick next: count_runs() + 1.
+    engine.store.create_run(
+        "run_000002",
+        scenario="other",
+        workflow="order_fulfilment",
+        mode="deterministic",
+        seed=1,
+        fault_type=None,
+        controls=[],
+        logical_ms=0,
+    )
+    summary = await engine.run(RunConfig("baseline", seed=42))
+    assert summary.run_id == "run_000003"
+    assert summary.state is ExecutionState.RESOLVED

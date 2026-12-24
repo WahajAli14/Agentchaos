@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from sqlalchemy.exc import IntegrityError
+
 from agentchaos.agent import AgentResult, ScriptedAgent
 from agentchaos.classifier import classify
 from agentchaos.controls import (
@@ -157,8 +159,22 @@ class Engine:
     def close(self) -> None:
         self._dedupe.close()
 
-    def _new_run_id(self) -> str:
-        return f"run_{self.store.count_runs() + 1:06d}"
+    def _create_run(self, **fields: Any) -> str:
+        """Store a new run under the next free id and return the id.
+
+        Ids follow the run count, but another process writing the same results
+        database (the API, a CLI batch) may have taken that id: try the next one.
+        """
+        number = self.store.count_runs() + 1
+        for _ in range(1000):
+            run_id = f"run_{number:06d}"
+            try:
+                self.store.create_run(run_id, **fields)
+            except IntegrityError:
+                number += 1
+                continue
+            return run_id
+        raise RuntimeError("no free run id after 1000 tries")
 
     def _build_controls(
         self, config: RunConfig, recorder: Recorder, run_id: str
@@ -241,9 +257,7 @@ class Engine:
             service.flaws.accept_duplicates = True
             service.flaws.async_commit_delay_ms = config.async_delay_ms.get(name, 0)
 
-        run_id = self._new_run_id()
-        store.create_run(
-            run_id,
+        run_id = self._create_run(
             batch_id=config.batch_id,
             scenario=config.scenario,
             workflow=self.spec.name,
