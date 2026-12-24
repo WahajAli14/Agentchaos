@@ -166,6 +166,7 @@ export interface LiveModel {
   latency_p95_ms: number | null;
   note: string;
   provider_aborted_runs: number;
+  agent_crashed_runs: number;
   model_output_error_runs: number;
   scenarios: LiveScenario[];
   controls_off_by_step: LiveStepRow[];

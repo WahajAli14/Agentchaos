@@ -248,6 +248,11 @@ def live_report(store: ResultsStore) -> str:
                 f"{model['provider_aborted_runs']} more runs were cut short by the provider "
                 "and are excluded."
             )
+        if model["agent_crashed_runs"]:
+            lines.append(
+                f"{model['agent_crashed_runs']} more runs ended when the harness crashed "
+                "and are excluded."
+            )
         header = " | ".join(SHORT_OUTCOMES.get(name, name) for name in OUTCOME_COLUMNS)
         lines += [
             "",

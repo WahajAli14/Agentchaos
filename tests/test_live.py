@@ -530,6 +530,30 @@ async def test_provider_error_is_recorded_and_kept_out_of_model_stats(engine: En
     )
 
 
+async def test_crashed_run_is_finished_and_kept_out_of_model_stats(engine: Engine) -> None:
+    from agentchaos.engine import AgentCrashed
+    from agentchaos.live import live_report
+    from agentchaos.metrics import live_model_stats
+
+    class Buggy(NaiveModel):
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            if self.calls >= 2:
+                raise KeyError("choices")  # not an LLMError: a bug, not the provider
+            return await super().chat(messages, tools)
+
+    with pytest.raises(AgentCrashed):
+        await run_live(engine, Buggy(), RunConfig("live", seed=1, mode="live"))
+    await run_live(engine, NaiveModel(), RunConfig("live", seed=2, mode="live"))
+    [stats] = live_model_stats(engine.store)
+    assert stats["runs"] == 1 and stats["agent_crashed_runs"] == 1
+    assert stats["note"].endswith("; 1 more ended by a harness crash, excluded")
+    assert "1 more runs ended when the harness crashed and are excluded." in live_report(
+        engine.store
+    )
+
+
 async def test_model_stats_break_outcomes_down_per_fault_and_controls(engine: Engine) -> None:
     from agentchaos.metrics import live_model_stats
 

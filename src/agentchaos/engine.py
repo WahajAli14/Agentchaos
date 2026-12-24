@@ -129,6 +129,17 @@ def count_duplicates(cluster: ServiceCluster) -> tuple[int, int]:
     )
 
 
+AGENT_CRASHED = "agent_crashed"
+
+
+class AgentCrashed(Exception):
+    """The agent raised. The run was still finished from the databases first."""
+
+    def __init__(self, summary: "RunSummary", error: Exception) -> None:
+        super().__init__(f"{summary.run_id}: agent crashed: {type(error).__name__}: {error}")
+        self.summary = summary
+
+
 class Engine:
     def __init__(
         self,
@@ -192,7 +203,8 @@ class Engine:
             span.set_attribute("agentchaos.mode", config.mode)
             span.set_attribute("agentchaos.fault_type", config.fault_type or "none")
             span.set_attribute("agentchaos.controls", ",".join(sorted(config.controls)) or "none")
-            summary = await self._run(config, agent_factory, provider, order)
+            crash: list[Exception] = []
+            summary = await self._run(config, agent_factory, provider, order, crash)
             span.set_attribute("agentchaos.run_id", summary.run_id)
             span.set_attribute("agentchaos.execution_state", summary.state.value)
             span.set_attribute(
@@ -200,6 +212,8 @@ class Engine:
                 summary.classification.value if summary.classification else "none",
             )
             span.set_attribute("agentchaos.invariants_passed", summary.report.passed)
+            if crash:
+                raise AgentCrashed(summary, crash[0]) from crash[0]
             return summary
 
     async def _run(
@@ -208,6 +222,7 @@ class Engine:
         agent_factory: "AgentFactory | None",
         provider: ProviderConfig | None,
         order: dict[str, Any] | None,
+        crash: list[Exception],
     ) -> RunSummary:
         cluster, store = self.cluster, self.store
         rng = random.Random(config.seed)
@@ -261,7 +276,17 @@ class Engine:
                 if agent_factory
                 else ScriptedAgent(self.spec, send, recorder, run_id)
             )
-            result = await agent.run(order)
+            try:
+                result = await agent.run(order)
+            except Exception as error:
+                # A bug, not an agent decision. Finish the run from the databases
+                # anyway, so the append-only store never keeps a run "running";
+                # the caller still gets the error (AgentCrashed).
+                crash.append(error)
+                recorder.emit(
+                    "agent", AGENT_CRASHED, error=f"{type(error).__name__}: {error}"[:300]
+                )
+                result = AgentResult(believed_outcome=AGENT_CRASHED, context={})
             if result.failed_step is not None:
                 failure = WorkflowFailure(
                     dict(result.context), tuple(result.completed_steps), result.failed_step

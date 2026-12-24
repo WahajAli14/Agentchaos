@@ -211,3 +211,35 @@ def test_config_rejects_unknown_or_conflicting_controls() -> None:
         RunConfig("x", seed=1, controls=("prayer",))
     with pytest.raises(ValueError):
         RunConfig("x", seed=1, controls=("idempotency", "idempotency_client_only"))
+
+
+async def test_an_agent_that_crashes_still_leaves_a_finished_run(engine: Engine) -> None:
+    from agentchaos.engine import AgentCrashed
+    from agentchaos.interfaces import ProxyRequest, StepRequest
+
+    class CrashingAgent:
+        def __init__(self, spec: Any, send: Any, recorder: Any, run_id: str) -> None:
+            self._send, self._run_id = send, run_id
+
+        async def run(self, order: dict[str, Any]) -> Any:
+            # One real write, then a bug in the agent itself.
+            await self._send(
+                ProxyRequest(
+                    self._run_id,
+                    "create_order",
+                    1,
+                    StepRequest("orders", "POST", "/orders", json=order),
+                )
+            )
+            raise RuntimeError("bug in the agent")
+
+    with pytest.raises(AgentCrashed) as caught:
+        await engine.run(RunConfig("crash", seed=42), agent_factory=CrashingAgent)
+    run_id = caught.value.summary.run_id
+    # The run is not left "running": it is finished and judged by the databases.
+    assert engine.store.current_state(run_id) is ExecutionState.RESOLVED
+    crash = [e for e in engine.store.events(run_id) if e["kind"] == "agent_crashed"]
+    assert crash and crash[0]["payload"]["error"] == "RuntimeError: bug in the agent"
+    outcome = engine.store.outcome(run_id)
+    assert outcome is not None and outcome["agent_believed_outcome"] == "agent_crashed"
+    assert caught.value.summary.classification is C.PARTIAL_RECOVERY

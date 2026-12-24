@@ -169,6 +169,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
             model_failed.add(run_id)
         else:
             aborted.add(run_id)
+    # A run whose agent code crashed says nothing about the model either (D61).
+    crashed = store.run_ids_with_event("agent_crashed")
     for run in store.list_runs():
         if run["mode"] != "live" or run["final_state"] is None:
             continue
@@ -187,6 +189,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "estimated_cost_usd": 0.0,
                 "latencies": [],
                 "provider_aborted_runs": 0,
+                "agent_crashed_runs": 0,
                 "model_output_error_runs": 0,
                 "scenarios": {},
                 "steps": {},
@@ -194,6 +197,9 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         )
         if run["run_id"] in aborted:
             group["provider_aborted_runs"] += 1
+            continue
+        if run["run_id"] in crashed:
+            group["agent_crashed_runs"] += 1
             continue
         group["runs"] += 1
         if run["run_id"] in model_failed:
@@ -268,6 +274,11 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 + (
                     f"; {group['provider_aborted_runs']} more cut short by the provider, excluded"
                     if group["provider_aborted_runs"]
+                    else ""
+                )
+                + (
+                    f"; {group['agent_crashed_runs']} more ended by a harness crash, excluded"
+                    if group["agent_crashed_runs"]
                     else ""
                 ),
             }
