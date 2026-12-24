@@ -88,6 +88,27 @@ async def test_indeterminate_runs_are_their_own_column(engine: Engine) -> None:
     assert cell["verified_pct"] == 50.0
 
 
+async def test_unfinished_runs_are_counted_apart_from_the_denominator(engine: Engine) -> None:
+    await engine.run(RunConfig("a", seed=2, batch_id="b"))
+    # A run whose process died mid-run: created, never finished.
+    engine.store.create_run(
+        "run_dead",
+        scenario="a",
+        workflow="order_fulfilment",
+        mode="deterministic",
+        seed=3,
+        fault_type=None,
+        controls=[],
+        logical_ms=0,
+        batch_id="b",
+    )
+    cell = benchmark_matrix(engine.store, "b")[0].as_dict()
+    assert cell["runs"] == 1 and cell["unfinished"] == 1
+    assert sum(cell["outcomes"].values()) == cell["runs"]
+    assert cell["verified_pct"] == 100.0
+    assert cell["violations_per_run_mean"] == 0.0
+
+
 async def test_benchmark_runs_the_full_matrix_and_appends(tmp_path: Path) -> None:
     batch_1, store = await run_benchmark(tmp_path, seeds=2, start_seed=42)
     expected = len(FAULT_TYPES) * len(CONTROL_CONFIGS) * 2

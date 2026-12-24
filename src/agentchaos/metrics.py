@@ -11,7 +11,6 @@ from agentchaos.results.states import Classification
 from agentchaos.results.store import ResultsStore
 
 INDETERMINATE = "indeterminate"
-UNFINISHED = "unfinished"
 OUTCOME_COLUMNS = (*[c.value for c in Classification], INDETERMINATE)
 
 
@@ -44,7 +43,10 @@ def controls_label(controls: Sequence[str]) -> str:
 class Cell:
     fault_type: str
     controls: str
+    # Finished runs only: the denominator for every count and rate below.
     runs: int = 0
+    # Created but never finished (the process died mid-run). Shown, never counted.
+    unfinished: int = 0
     outcomes: Counter[str] = field(default_factory=Counter)
     violations: Counter[str] = field(default_factory=Counter)
     duplicate_requests: int = 0
@@ -67,6 +69,7 @@ class Cell:
             "fault_type": self.fault_type,
             "controls": self.controls,
             "runs": self.runs,
+            "unfinished": self.unfinished,
             "outcomes": {name: self.outcomes[name] for name in OUTCOME_COLUMNS},
             "verified_pct": self.verified_pct,
             "violations_by_type": dict(sorted(self.violations.items())),
@@ -89,12 +92,12 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
     for run in store.list_runs(batch_id):
         key = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
         cell = cells.setdefault(key, Cell(*key))
-        by_run[run["run_id"]] = cell
-        cell.runs += 1
         cell.run_ids.append(run["run_id"])
         if run["final_state"] is None:
-            cell.outcomes[UNFINISHED] += 1
+            cell.unfinished += 1
             continue
+        by_run[run["run_id"]] = cell
+        cell.runs += 1
         cell.outcomes[run["classification"] or INDETERMINATE] += 1
         cell.duplicate_requests += run["duplicate_requests"]
         cell.duplicate_committed_operations += run["duplicate_committed_operations"]
@@ -103,7 +106,7 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
             cell.latencies.append(run["latency_ms"])
     per_run: Counter[str] = Counter()
     for result in store.all_invariant_results(batch_id):
-        if not result["passed"]:
+        if not result["passed"] and result["run_id"] in by_run:
             by_run[result["run_id"]].violations[result["invariant"]] += len(result["violations"])
             per_run[result["run_id"]] += len(result["violations"])
     for run_id, cell in by_run.items():

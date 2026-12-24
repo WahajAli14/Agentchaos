@@ -61,7 +61,10 @@ export interface RunDetail {
 export interface Cell {
   fault_type: string;
   controls: string;
+  /** Finished runs: the denominator for every count. */
   runs: number;
+  /** Created but never finished; shown apart, never counted. */
+  unfinished: number;
   outcomes: Record<Exclude<Outcome, "unfinished">, number>;
   verified_pct: number | null;
   violations_by_type: Record<string, number>;
