@@ -123,7 +123,11 @@ export function ScenariosPage() {
             {start.isError && <ErrorState error={start.error} retry={() => start.reset()} />}
           </form>
           <h3 className="mt-8 text-base font-semibold">Recent runs of this scenario started here</h3>
-          {mine.length === 0 ? (
+          {recent.isPending ? (
+            <SkeletonBlock lines={3} />
+          ) : recent.isError ? (
+            <ErrorState error={recent.error} retry={() => recent.refetch()} />
+          ) : mine.length === 0 ? (
             <EmptyState title="None yet">
               Run <Code>{selected.fault_type}</Code> with seed {effectiveSeed} and no controls to see the failure.
             </EmptyState>
