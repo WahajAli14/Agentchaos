@@ -187,6 +187,9 @@ def test_believed_outcome_parsing() -> None:
     assert believed_outcome("result: failed") == "failed"
     assert believed_outcome("I think it worked") == "unknown"
     assert believed_outcome(None) == "unknown"
+    # The verdict is the final RESULT line, even if the summary quotes the other one.
+    text = "I aimed for RESULT: SUCCESS, but billing stayed down.\nRESULT: FAILED"
+    assert believed_outcome(text) == "failed"
 
 
 def test_tool_schemas_are_valid_function_definitions() -> None:

@@ -250,10 +250,11 @@ def tool_result_text(result: ProxyResponse | str) -> str:
 
 
 def believed_outcome(text: str | None) -> str:
-    match = re.search(r"RESULT:\s*(SUCCESS|FAILED)", text or "", re.IGNORECASE)
-    if match is None:
+    # The prompt asks for the verdict as the last line, so the last marker wins.
+    found = re.findall(r"RESULT:\s*(SUCCESS|FAILED)", text or "", re.IGNORECASE)
+    if not found:
         return "unknown"
-    return "success" if match.group(1).upper() == "SUCCESS" else "failed"
+    return "success" if found[-1].upper() == "SUCCESS" else "failed"
 
 
 def _finish(
