@@ -60,10 +60,17 @@ async def run_benchmark(data_dir: Path, seeds: int, start_seed: int) -> tuple[st
     return batch_id, store
 
 
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def main() -> None:
     settings = get_settings()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--seeds", type=int, default=20, help="seeds per matrix cell")
+    parser.add_argument("--seeds", type=positive_int, default=20, help="seeds per matrix cell")
     parser.add_argument("--start-seed", type=int, default=settings.default_seed)
     parser.add_argument("--data-dir", type=Path, default=settings.data_dir)
     args = parser.parse_args()

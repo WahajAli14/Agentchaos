@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from agentchaos.bench import ALL_CONTROLS
+from agentchaos.bench import ALL_CONTROLS, positive_int
 from agentchaos.config import Settings, get_settings
 from agentchaos.engine import Engine, RunConfig, RunSummary
 from agentchaos.faults import FAULT_TYPES
@@ -297,7 +297,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     smoke_cmd = commands.add_parser("smoke", help="live runs per fault, controls off and on")
-    smoke_cmd.add_argument("--runs", type=int, default=3)
+    smoke_cmd.add_argument("--runs", type=positive_int, default=3)
     smoke_cmd.add_argument(
         "--provider", default=None, help="use only this provider (default: by priority)"
     )

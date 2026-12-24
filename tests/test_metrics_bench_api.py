@@ -314,3 +314,14 @@ async def run_matrix_once(engine: Engine) -> str:
     from agentchaos.bench import run_matrix
 
     return await run_matrix(engine, 1, 42)
+
+
+def test_seed_and_run_counts_must_be_positive() -> None:
+    import argparse
+
+    from agentchaos.bench import positive_int
+
+    assert positive_int("3") == 3
+    for bad in ("0", "-2"):
+        with pytest.raises(argparse.ArgumentTypeError, match="at least 1"):
+            positive_int(bad)
