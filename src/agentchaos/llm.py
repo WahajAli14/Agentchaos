@@ -190,10 +190,21 @@ class OpenAICompatibleProvider:
                 last = f"{type(exc).__name__}"
             else:
                 if response.status_code == 200:
-                    return self._parse(response.json())
-                last = f"HTTP {response.status_code}"
-                retry_after = retry_after_s(response.headers)
-                if response.status_code not in RETRYABLE:
+                    try:
+                        return self._parse(response.json())
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        # Some routers return 200 with an error body or no choices.
+                        # That is the provider failing, so retry it like a 5xx.
+                        detail = response.text[:300]
+                        if is_model_output_error(detail):
+                            raise LLMOutputError(
+                                f"{self.name}/{self.model}: HTTP 200: {detail}"
+                            ) from None
+                        last = f"HTTP 200 without a completion: {detail}"
+                else:
+                    last = f"HTTP {response.status_code}"
+                    retry_after = retry_after_s(response.headers)
+                if response.status_code not in RETRYABLE | {200}:
                     detail = response.text[:300]
                     message = f"{self.name}/{self.model}: {last}: {detail}"
                     if is_model_output_error(detail):

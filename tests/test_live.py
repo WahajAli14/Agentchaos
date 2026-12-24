@@ -429,6 +429,34 @@ async def test_429_that_outlasts_every_retry_fails_at_once() -> None:
     assert caught.value.retry_after_s == 600.0
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        httpx.Response(200, json={"error": {"message": "upstream overloaded", "code": 502}}),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, text="<html>gateway</html>"),
+    ],
+)
+@respx.mock
+async def test_200_without_a_completion_is_retried_as_a_provider_error(
+    bad: httpx.Response,
+) -> None:
+    respx.post(URL).mock(side_effect=[bad, httpx.Response(200, json=completion(content="ok"))])
+    sleeps: list[float] = []
+    async with httpx.AsyncClient() as client:
+        reply = await provider(client, sleeps).chat([], [])
+    assert reply.content == "ok" and sleeps == [2.0]
+
+
+@respx.mock
+async def test_200_without_a_completion_every_time_raises_llm_error() -> None:
+    respx.post(URL).mock(return_value=httpx.Response(200, json={"choices": []}))
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMError, match="HTTP 200 without a completion") as caught:
+            await provider(client, []).chat([], [])
+    assert FAKE_KEY not in str(caught.value)
+
+
 def test_retry_after_parsing() -> None:
     from agentchaos.llm import retry_after_s
 
