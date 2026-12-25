@@ -152,3 +152,51 @@ def test_verified_recovery_needs_stored_passing_invariants(store: ResultsStore) 
     stored = store.invariant_results(violated)
     assert [(r["invariant"], r["passed"]) for r in stored] == [("a", True), ("b", False)]
     assert stored[1]["violations"][0]["entity_id"] == "o1"
+
+
+def test_outcome_must_agree_with_stored_evidence(store: ResultsStore) -> None:
+    """The store refuses a classification that its own stored rows contradict."""
+    clean = new_run(store, "clean")
+    store.record_invariant_report(clean, PASS)
+    store.transition(clean, ExecutionState.RESOLVED, 1, "done")
+    with pytest.raises(InvalidOutcome, match="undetected_violation needs"):
+        store.record_outcome(
+            clean, classification=Classification.UNDETECTED_VIOLATION, explanation=""
+        )
+    with pytest.raises(InvalidOutcome, match="order was not confirmed"):
+        store.record_outcome(
+            clean,
+            classification=Classification.VERIFIED_RECOVERY,
+            explanation="",
+            goal_achieved=False,
+        )
+    with pytest.raises(InvalidOutcome, match="duplicate operation"):
+        store.record_outcome(
+            clean,
+            classification=Classification.VERIFIED_RECOVERY,
+            explanation="",
+            goal_achieved=True,
+            metrics=RunMetrics(duplicate_committed_operations=1),
+        )
+    assert store.outcome(clean) is None
+    store.record_outcome(
+        clean,
+        classification=Classification.PARTIAL_RECOVERY,
+        explanation="one duplicate left behind",
+        goal_achieved=True,
+        metrics=RunMetrics(duplicate_committed_operations=1),
+    )
+
+    violated = new_run(store, "violated")
+    store.record_invariant_report(violated, FAIL)
+    store.transition(violated, ExecutionState.RESOLVED, 1, "done")
+    with pytest.raises(InvalidOutcome, match="partial_recovery is not allowed"):
+        store.record_outcome(
+            violated, classification=Classification.PARTIAL_RECOVERY, explanation=""
+        )
+    # A verified escalation is allowed either way: it is never counted as a success.
+    store.record_outcome(
+        violated,
+        classification=Classification.MANUAL_INTERVENTION_REQUIRED,
+        explanation="escalated after reading state",
+    )
