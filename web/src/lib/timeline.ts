@@ -22,6 +22,10 @@ export function describe(event: TimelineEvent): Described {
       };
     case "llm_error":
       return { title: "LLM call failed", detail: String(p.error) };
+    case "model_output_error":
+      return { title: `LLM turn ${p.turn}: model output rejected`, detail: String(p.error) };
+    case "agent_crashed":
+      return { title: "Agent crashed (harness error)", detail: String(p.error) };
     case "message":
       return { title: "Agent message", detail: String(p.text) };
     case "tool_call":
@@ -52,6 +56,11 @@ export function describe(event: TimelineEvent): Described {
       };
     case "control_dedupe_hit":
       return { title: `Control answers ${p.step} from dedupe store`, detail: `key ${p.key}` };
+    case "control_dedupe_conflict":
+      return {
+        title: `Control refuses ${p.step}: key reused for a different request`,
+        detail: `key ${p.key} · answered 422, nothing sent`,
+      };
     case "escalation":
       return { title: "Control escalates to a person", detail: `${p.message} Still live: ${json(p.leftover)}` };
     case "fault_injected":

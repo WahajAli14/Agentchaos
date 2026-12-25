@@ -99,6 +99,12 @@ The Providers health check was never pressed (no provider calls).
 | 18 | Benchmark, Providers, Scenarios | A failed action (Run matrix, health check, run scenario) offered "Retry", but the button only cleared the message. | The button says "Dismiss"; "Retry" stays where it really refetches. |
 | 19 | All (lib/api.ts) | A 422 showed FastAPI's raw validation JSON (`[{"type":"greater_than_equal","loc":["body","seeds"],...}]`); a JSON error body without `detail` showed "undefined". | Validation errors read `seeds: Input should be greater than or equal to 1`; a body without `detail` keeps the HTTP status text. |
 
+## Round 6: Timeline event coverage
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 20 | Runs (timeline) | Three event kinds added after the timeline (`model_output_error`, D57; `agent_crashed`, D61; `control_dedupe_conflict`, D63) had no description, so the timeline printed their raw JSON payload (left alone in round 4; one stored run has such an event). | Each now has a plain title and detail. A backend test scans every `emit(...)` in `src/` and fails if `timeline.ts` has no `case` for a kind, so new events cannot fall through again. |
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not
