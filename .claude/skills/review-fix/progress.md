@@ -28,7 +28,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 - [x] `pages/ScenariosPage.tsx` (2026-12-25): fixed false empty states and column overflow (c9fb389, 3e62a0f).
 - [x] `pages/RunsPage.tsx`, `pages/RunDetailPane.tsx`, `components/Timeline.tsx`, `lib/timeline.ts` (2026-12-28): fixed: Enter on a focused control was swallowed (fix in `lib/useKeys.ts`); j/k then Enter after a click re-activated the clicked control; the count read "0 runs" while loading or after an error (DESIGN_REVIEW 14-16). Left alone: unknown event kinds (`agent_crashed`, `model_output_error`) show as raw JSON in the timeline; readable, and only 1 stored run has one.
 - [x] `pages/BenchmarkPage.tsx`, `pages/InvariantsPage.tsx`, `pages/ProvidersPage.tsx`, `pages/SettingsPage.tsx` (2026-12-28): fixed: the Invariants empty state claimed five invariants; failed actions offered a "Retry" that only dismissed (also on Scenarios) (DESIGN_REVIEW 17-18). Left alone: the Benchmark batch picker has no entry for `?batch=adhoc`, which no link produces.
-- [ ] `lib/api.ts`, `lib/useKeys.ts`, `lib/format.ts`
+- [x] `lib/api.ts`, `lib/useKeys.ts`, `lib/format.ts` (2026-12-28): fixed: 422 errors showed raw validation JSON, and an error body without `detail` showed "undefined" (DESIGN_REVIEW 19); the `useKeys` Enter fix is in the Runs entry above. `format.ts`: no defect.
 
 ## Known, left alone
 

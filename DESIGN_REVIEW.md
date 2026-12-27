@@ -97,6 +97,7 @@ The Providers health check was never pressed (no provider calls).
 |---|---|---|---|
 | 17 | Invariants | The empty state said "the five invariants"; there are seven (D60, D62). | It says "every invariant", so it cannot go stale again. |
 | 18 | Benchmark, Providers, Scenarios | A failed action (Run matrix, health check, run scenario) offered "Retry", but the button only cleared the message. | The button says "Dismiss"; "Retry" stays where it really refetches. |
+| 19 | All (lib/api.ts) | A 422 showed FastAPI's raw validation JSON (`[{"type":"greater_than_equal","loc":["body","seeds"],...}]`); a JSON error body without `detail` showed "undefined". | Validation errors read `seeds: Input should be greater than or equal to 1`; a body without `detail` keeps the HTTP status text. |
 
 ## Known gaps (not fixed)
 

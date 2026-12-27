@@ -200,6 +200,21 @@ export class ApiError extends Error {
   }
 }
 
+/** FastAPI sends a string, or for a 422 a list of {loc, msg}; show either as plain text. */
+function describeDetail(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length > 0 && detail.every((d) => d && typeof d.msg === "string")) {
+    return detail
+      .map((d: { loc?: unknown[]; msg: string }) => {
+        // loc starts with where the value came from ("body", "query"); the rest names the field.
+        const field = Array.isArray(d.loc) ? d.loc.slice(1).join(".") : "";
+        return field ? `${field}: ${d.msg}` : d.msg;
+      })
+      .join("; ");
+  }
+  return JSON.stringify(detail);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -211,7 +226,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let detail = response.statusText;
     try {
       const body = await response.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      if (body?.detail !== undefined) detail = describeDetail(body.detail);
     } catch {
       /* keep status text */
     }

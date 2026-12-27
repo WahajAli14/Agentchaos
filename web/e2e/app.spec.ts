@@ -143,7 +143,10 @@ test("empty and failed-action states say what is true", async ({ page }) => {
   await expect(page.getByTestId("batch-summary")).toBeVisible();
   await page.getByLabel("Seeds per cell").fill("0");
   await page.getByRole("button", { name: "Run matrix" }).click();
-  await expect(page.getByRole("alert")).toContainText("HTTP 422");
+  await expect(page.getByRole("alert")).toContainText(
+    "HTTP 422 from /api/benchmark: seeds: Input should be greater than or equal to 1",
+  );
+  await expect(page.getByRole("alert")).not.toContainText('"loc"');
   await expect(page.getByRole("alert").getByRole("button", { name: "Retry" })).toHaveCount(0);
   await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
