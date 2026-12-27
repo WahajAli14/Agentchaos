@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agentchaos.bench import ALL_CONTROLS, check_seed_range, run_matrix
-from agentchaos.config import get_settings, log_provider_statuses
+from agentchaos.config import get_settings, log_provider_statuses, redact_url
 from agentchaos.controls import CONTROL_NAMES
 from agentchaos.engine import Engine, RunConfig
 from agentchaos.faults import ELIGIBLE_STEPS, FAULT_TYPES
@@ -241,7 +241,7 @@ def create_app(
             "live_mode_enabled": current.live_mode_enabled,
             "data_dir": str(current.data_dir),
             "results_db": str(store.db_path),
-            "otel_endpoint": current.otel_exporter_otlp_endpoint,
+            "otel_endpoint": redact_url(current.otel_exporter_otlp_endpoint),
             "runs_stored": store.count_runs(),
         }
 

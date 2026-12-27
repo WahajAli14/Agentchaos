@@ -21,7 +21,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 - [x] `results/store.py`, `results/states.py` (2026-12-28): fixed: a seed past SQLite's range answered 500 after running the whole workflow, and a benchmark range could store a partial batch (D65). Left alone: `recorded_at` has one-second resolution, so batches finished in the same second sort by id; ordering only.
 - [x] `classifier.py` (2026-12-28): no defect; matches its documented table. Left alone: a verified escalation with the order confirmed and no duplicates is `verified_recovery`; escalations only follow a workflow failure, and all 20 stored escalated runs are `manual_intervention_required`.
 - [x] `workflows/order.py`, `agent.py` (scripted agent) (2026-12-28): no defect. Left alone: `_live_order` matches sku and quantity but not price; each run starts from reset services with one customer, so only one order can match.
-- [ ] `tracing.py`, `config.py`
+- [x] `tracing.py`, `config.py` (2026-12-28): fixed: a malformed OTLP endpoint stopped the API from starting; an endpoint with credentials was logged and returned by `/api/settings` (D66). Code review ran 3 rounds; the round-3 findings (redaction ordering) were fixed with tests but not reviewed again, per the 3-round limit. One round-3 finding was not applied: `insecure=True` does not send headers in clear over `https`, because the installed exporter forces TLS for that scheme (pinned in `test_the_otlp_exporter_uses_tls_for_an_https_endpoint`).
 
 ## Web
 

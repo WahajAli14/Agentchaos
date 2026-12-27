@@ -5,6 +5,7 @@ from an API or written to a trace. Use `mask_secret` if a key has to be shown.
 """
 
 import logging
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,31 @@ def mask_secret(value: str | None) -> str:
     if sep and len(head) <= 4:
         prefix = head + sep
     return f"{prefix}****{value[-4:]}"
+
+
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def redact_url(url: str | None) -> str | None:
+    """A URL safe to log or return.
+
+    If anything after the scheme could hold a secret (`@` for userinfo, `?` or
+    `#` for a query or fragment), only the scheme is kept. Working on the raw
+    string avoids `urlsplit`'s misreadings: no scheme (`svc:token@host:4317`),
+    a password holding `/`, `?` or `#`, or an `@` inside the query.
+    """
+    if url is None:
+        return None
+    match = _SCHEME.match(url)
+    scheme = match.group(0) if match else ""
+    if any(mark in url[len(scheme) :] for mark in "@?#"):
+        return scheme + "****"
+    return url
+
+
+def url_has_credentials(url: str) -> bool:
+    """True if the URL may carry a secret: userinfo, a query or a fragment."""
+    return redact_url(url) != url
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
+from agentchaos.config import redact_url, url_has_credentials
+
 logger = logging.getLogger("agentchaos.tracing")
 _provider: TracerProvider | None = None
 
@@ -33,13 +35,18 @@ def get_tracer() -> trace.Tracer:
 
 
 def _reachable(endpoint: str, timeout_s: float = 0.5) -> bool:
-    parsed = urlparse(endpoint)
-    if not parsed.hostname or not parsed.port:
+    try:
+        # A bad port or an unclosed IPv6 bracket raises ValueError here.
+        parsed = urlparse(endpoint)
+        if not parsed.hostname or not parsed.port:
+            return False
+    except ValueError:
         return False
     try:
         with socket.create_connection((parsed.hostname, parsed.port), timeout=timeout_s):
             return True
-    except OSError:
+    # UnicodeError (a ValueError): a hostname IDNA cannot encode, such as "a..b".
+    except (OSError, ValueError):
         return False
 
 
@@ -49,8 +56,17 @@ def setup_tracing(endpoint: str | None, exporter: SpanExporter | None = None) ->
         if not endpoint:
             logger.info("tracing disabled: no OTLP endpoint configured")
             return False
+        if url_has_credentials(endpoint):
+            # The exporter logs its raw endpoint on export errors, and gRPC cannot
+            # authenticate with userinfo, so such an endpoint would only leak.
+            logger.warning(
+                "tracing disabled: the OTLP endpoint %s carries credentials; "
+                "pass them in OTEL_EXPORTER_OTLP_HEADERS instead",
+                redact_url(endpoint),
+            )
+            return False
         if not _reachable(endpoint):
-            logger.info("tracing disabled: no collector reachable at %s", endpoint)
+            logger.info("tracing disabled: no collector reachable at %s", redact_url(endpoint))
             return False
         from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 
@@ -58,5 +74,5 @@ def setup_tracing(endpoint: str | None, exporter: SpanExporter | None = None) ->
     provider = TracerProvider(resource=Resource.create({"service.name": "agentchaos"}))
     provider.add_span_processor(BatchSpanProcessor(exporter))
     configure(provider)
-    logger.info("tracing enabled: exporting to %s", endpoint or "custom exporter")
+    logger.info("tracing enabled: exporting to %s", redact_url(endpoint) or "custom exporter")
     return True

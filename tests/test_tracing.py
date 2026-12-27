@@ -83,3 +83,20 @@ def test_setup_is_off_without_an_endpoint_or_a_reachable_collector() -> None:
     assert tracing.setup_tracing(None) is False
     assert tracing.setup_tracing("http://127.0.0.1:1") is False
     assert isinstance(tracing.get_tracer().start_span("x").get_span_context().trace_id, int)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://localhost:99999",
+        "http://localhost:abc",
+        "http://[::1",
+        "http://collector..local:4317",
+    ],
+)
+def test_a_malformed_endpoint_turns_tracing_off_instead_of_raising(endpoint: str) -> None:
+    # The API factory calls setup_tracing at startup. urlparse raises ValueError
+    # for a bad port or bracket, and the connect raises UnicodeError (a ValueError)
+    # for a hostname IDNA cannot encode, so a typo in an optional .env value
+    # stopped the server from starting.
+    assert tracing.setup_tracing(endpoint) is False

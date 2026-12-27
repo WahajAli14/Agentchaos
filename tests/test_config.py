@@ -91,3 +91,94 @@ def test_dotenv_is_git_ignored_and_example_is_not() -> None:
         ["git", "add", "--dry-run", ".env.example"], cwd=REPO, check=False, capture_output=True
     )
     assert tracked_or_addable.returncode == 0, ".env.example must be committable"
+
+
+async def test_endpoint_credentials_never_reach_logs_or_the_settings_api(
+    clean_env: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # An OTLP endpoint can carry userinfo (https://user:token@host). /api/settings
+    # says "non-secret settings only", and tracing logs the endpoint it uses.
+    import httpx
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from agentchaos import tracing
+    from agentchaos.api import create_app
+    from agentchaos.config import get_settings, redact_url
+    from agentchaos.results.store import ResultsStore
+
+    secret = "s3cr3t-token-value"
+    endpoint = f"https://svc:{secret}@127.0.0.1:1"
+    assert redact_url(endpoint) == "https://****"
+    assert redact_url("http://localhost:4317") == "http://localhost:4317"
+    assert redact_url(None) is None
+    # Forms urlsplit misreads: no scheme, and reserved characters in the password.
+    for leaky in (
+        f"svc:{secret}@collector:4317",
+        f"https://u:{secret}#x@host:1",
+        f"https://u:{secret}?x@host:1",
+        f"https://u:{secret}/x@host:4317",
+        f"https://host:1/?api_key={secret}",
+        f"https://host:1/v1?a=b@c&token={secret}",
+        f"https://host:1/v1#tok={secret}?x",
+        f"https://u:{secret}#x@host:1/v1?q=1",
+    ):
+        assert secret not in (redact_url(leaky) or ""), leaky
+    # Anything that may hold a secret is shown as the scheme alone.
+    assert redact_url(f"svc:{secret}@collector:4317") == "****"
+    assert redact_url(f"https://host:1/v1?api_key={secret}") == "https://****"
+
+    clean_env.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+    get_settings.cache_clear()
+    caplog.set_level(logging.INFO)
+    try:
+        tracing.setup_tracing(endpoint)
+        tracing.setup_tracing(endpoint, exporter=InMemorySpanExporter())
+        store = ResultsStore(tmp_path / "results" / "results.db")
+        app = create_app(store, web_dist=Path("/nonexistent"))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as client:
+            body = (await client.get("/api/settings")).text
+    finally:
+        tracing.configure(None)
+        get_settings.cache_clear()
+    assert secret not in body
+    assert "https://****" in body
+    assert secret not in caplog.text
+
+
+def test_tracing_refuses_an_endpoint_that_carries_credentials(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The OTLP exporter keeps the raw endpoint and logs it on export errors, and
+    # gRPC cannot authenticate with userinfo, so such an endpoint only leaks.
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from agentchaos import tracing
+
+    caplog.set_level(logging.INFO)
+    secret = "s3cr3t-token-value"
+    for endpoint in (f"https://svc:{secret}@127.0.0.1:1", f"svc:{secret}@127.0.0.1:1"):
+        assert tracing.setup_tracing(endpoint) is False
+    assert "OTEL_EXPORTER_OTLP_HEADERS" in caplog.text
+    assert secret not in caplog.text
+    # A custom exporter (tests) is still accepted; the endpoint is only logged.
+    try:
+        assert tracing.setup_tracing(None, exporter=InMemorySpanExporter()) is True
+    finally:
+        tracing.configure(None)
+
+
+def test_the_otlp_exporter_uses_tls_for_an_https_endpoint() -> None:
+    # tracing passes insecure=True; the exporter must still use TLS for https://,
+    # or credentials sent in OTEL_EXPORTER_OTLP_HEADERS would travel in clear text.
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+    secure = OTLPSpanExporter(endpoint="https://collector.example:4317", insecure=True)
+    plain = OTLPSpanExporter(endpoint="http://collector.example:4317", insecure=True)
+    try:
+        assert secure._insecure is False
+        assert plain._insecure is True
+    finally:
+        secure.shutdown()
+        plain.shutdown()

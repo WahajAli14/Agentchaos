@@ -379,7 +379,9 @@ With `docker compose up`, every run is exported as one OpenTelemetry trace to
 Jaeger at http://localhost:16686 (service `agentchaos`): a root span per run
 and a child span per proxied call and per LLM call. Spans carry step names,
 status codes and token counts. They do not carry headers, message contents or
-keys. Tracing turns itself off if no collector is reachable.
+keys. Tracing turns itself off if no collector is reachable, if the endpoint is
+malformed, or if it carries credentials (`user:token@` or a query string): pass
+those in `OTEL_EXPORTER_OTLP_HEADERS`. The endpoint is only ever shown redacted.
 
 ## Run it
 
