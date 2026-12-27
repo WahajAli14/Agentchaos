@@ -34,6 +34,10 @@ from agentchaos.scheduler import DeterministicScheduler
 from agentchaos.services.fixtures import DEFAULT_FIXTURE, Fixture
 
 Snapshot = dict[str, list[dict[str, Any]]]
+
+# SQLite stores at most a signed 64-bit integer. Request fields are bounded here
+# so that a larger number is a 422, not an exception out of the insert.
+SQLITE_MAX_INT = 2**63 - 1
 Commit = Callable[[Connection], tuple[int, dict[str, Any]]]
 
 

@@ -214,3 +214,30 @@ async def test_admin_endpoints_drive_clock_flaws_and_reset(
 def test_service_refuses_to_open_the_results_database(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="results database"):
         BillingService(tmp_path / "results.db", Runtime.create(1))
+
+
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        ("http://billing/invoices", {"order_id": "ord_x", "amount_cents": 2**63}),
+        (
+            "http://orders/orders",
+            {"customer_id": "c", "sku": "SKU-WIDGET", "quantity": 1, "unit_price_cents": 2**63},
+        ),
+        (
+            "http://orders/orders",
+            {"customer_id": "c", "sku": "SKU-WIDGET", "quantity": 2**63, "unit_price_cents": 1},
+        ),
+        ("http://inventory/reservations", {**RESERVATION, "quantity": 2**63}),
+    ],
+)
+async def test_integers_beyond_sqlite_range_are_rejected_not_raised(
+    cluster: ServiceCluster, client: httpx.AsyncClient, url: str, body: dict[str, object]
+) -> None:
+    # A live model computes these numbers itself. SQLite stores at most a signed
+    # 64-bit integer; past that the insert raised out of the service, through the
+    # in-process transport, and ended the run as a harness crash.
+    response = await client.post(url, json=body)
+    assert response.status_code == 422
+    truth = cluster.ground_truth()
+    assert truth.orders == [] and truth.invoices == [] and truth.reservations == []

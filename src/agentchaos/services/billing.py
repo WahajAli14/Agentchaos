@@ -7,12 +7,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, Connection, Integer, MetaData, String, Table, insert, select, update
 
-from agentchaos.services.base import MockService, Rejected, Unchanged
+from agentchaos.services.base import SQLITE_MAX_INT, MockService, Rejected, Unchanged
 
 
 class CreateInvoice(BaseModel):
     order_id: str
-    amount_cents: int = Field(ge=0)
+    amount_cents: int = Field(ge=0, le=SQLITE_MAX_INT)
 
 
 class BillingService(MockService):

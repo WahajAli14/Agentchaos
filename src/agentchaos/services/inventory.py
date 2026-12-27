@@ -7,14 +7,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, Connection, Integer, MetaData, String, Table, insert, select, update
 
-from agentchaos.services.base import MockService, Rejected, Unchanged
+from agentchaos.services.base import SQLITE_MAX_INT, MockService, Rejected, Unchanged
 from agentchaos.services.fixtures import Fixture
 
 
 class CreateReservation(BaseModel):
     order_id: str
     sku: str
-    quantity: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=SQLITE_MAX_INT)
 
 
 class InventoryService(MockService):

@@ -16,7 +16,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 - [x] `services/base.py`, `services/orders.py` (2026-12-25): flaws are deliberate (documented); no defect.
 - [x] `api.py` (2026-12-25): no defect.
 - [x] `bench.py` (2026-12-25): seed count below 1 refused (f49eb17).
-- [ ] `services/inventory.py`, `services/billing.py`, `services/notifications.py`
+- [x] `services/inventory.py`, `services/billing.py`, `services/notifications.py` (2026-12-28): fixed: integers past SQLite's range raised out of billing and orders instead of a 422 (D64). Left alone: an idempotent replay keeps answering the stored `202`/`4xx` after the deferred commit settles; D9 makes that deliberate.
 - [ ] `faults.py`, `scheduler.py`, `clock.py`, `ids.py`
 - [ ] `results/store.py`, `results/states.py`
 - [ ] `classifier.py`
