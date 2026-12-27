@@ -36,14 +36,15 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
-export function ErrorState({ error, retry }: { error: unknown; retry: () => void }) {
+/** `action` names what the button really does: "Retry" refetches, "Dismiss" only clears a failed action. */
+export function ErrorState({ error, retry, action = "Retry" }: { error: unknown; retry: () => void; action?: string }) {
   return (
     <div className="m-4 flex items-start gap-2 rounded border border-violation p-3 text-sm" role="alert">
       <span className="mt-0.5 text-violation"><WarnIcon /></span>
       <div>
         <p className="font-mono text-xs">{error instanceof Error ? error.message : String(error)}</p>
         <button type="button" onClick={retry} className="mt-2 rounded border border-border-strong px-2 py-1 text-xs hover:bg-raised">
-          Retry
+          {action}
         </button>
       </div>
     </div>

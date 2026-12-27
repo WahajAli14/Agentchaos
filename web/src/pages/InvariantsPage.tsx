@@ -31,7 +31,7 @@ export function InvariantsPage() {
       </PageHeader>
       {!batchId || !selected ? (
         <EmptyState title="No benchmark batch stored yet">
-          Run <Code>make bench</Code> to check the five invariants across the fault matrix.
+          Run <Code>make bench</Code> to check every invariant across the fault matrix.
         </EmptyState>
       ) : (
         <div className="flex min-h-0 flex-1">

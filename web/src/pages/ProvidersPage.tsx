@@ -40,7 +40,7 @@ export function ProvidersPage() {
         </button>
       </PageHeader>
       <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4">
-        {check.isError && <ErrorState error={check.error} retry={() => check.reset()} />}
+        {check.isError && <ErrorState error={check.error} retry={() => check.reset()} action="Dismiss" />}
         <section>
           <h2 className="mb-2 text-base font-semibold">Configured providers, in routing order</h2>
           {providers.length === 0 ? (

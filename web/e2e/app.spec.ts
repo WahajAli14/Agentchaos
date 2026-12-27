@@ -130,6 +130,25 @@ test("the Runs count never claims 0 runs while loading or after an error", async
   await expect(count).toHaveText("360 runs");
 });
 
+test("empty and failed-action states say what is true", async ({ page }) => {
+  // The empty Invariants screen claimed "the five invariants"; there are seven.
+  await page.route("**/api/invariants*", (route) => route.fulfill({ json: { batch_id: null, invariants: [] } }));
+  await page.goto("/invariants");
+  await expect(page.getByText("No benchmark batch stored yet")).toBeVisible();
+  await expect(page.getByText(/every invariant/)).toBeVisible();
+  await expect(page.getByText(/five invariants/)).toHaveCount(0);
+
+  // A failed "Run matrix" offered "Retry", which only cleared the message.
+  await page.goto("/benchmark");
+  await expect(page.getByTestId("batch-summary")).toBeVisible();
+  await page.getByLabel("Seeds per cell").fill("0");
+  await page.getByRole("button", { name: "Run matrix" }).click();
+  await expect(page.getByRole("alert")).toContainText("HTTP 422");
+  await expect(page.getByRole("alert").getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("an unknown run shows the real error and a retry", async ({ page }) => {
   await page.goto("/runs/run_999999");
   await expect(page.getByRole("alert")).toContainText("HTTP 404");

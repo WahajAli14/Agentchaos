@@ -86,6 +86,18 @@ themes, reload, console and network errors.
 Verdict: passes. The timeline reads every stored event payload; a read-only
 check of the stored results found none missing a field it uses.
 
+## Round 5: Benchmark, Invariants, Providers, Settings (2026-12-28)
+
+Checked in a real browser (Playwright Chromium against `web/e2e/serve.sh`):
+each screen with real data in both themes, loading, empty and error states
+(mocked responses), and an invalid seed count; no console or network errors.
+The Providers health check was never pressed (no provider calls).
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 17 | Invariants | The empty state said "the five invariants"; there are seven (D60, D62). | It says "every invariant", so it cannot go stale again. |
+| 18 | Benchmark, Providers, Scenarios | A failed action (Run matrix, health check, run scenario) offered "Retry", but the button only cleared the message. | The button says "Dismiss"; "Retry" stays where it really refetches. |
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not

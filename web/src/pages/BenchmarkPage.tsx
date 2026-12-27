@@ -111,7 +111,7 @@ export function BenchmarkPage() {
     return (
       <div className="flex h-full flex-col">
         {header}
-        {start.isError && <ErrorState error={start.error} retry={() => start.reset()} />}
+        {start.isError && <ErrorState error={start.error} retry={() => start.reset()} action="Dismiss" />}
         <EmptyState title="No benchmark batch stored yet">
           Press Run matrix, or run <Code>make bench</Code>, to execute 3 faults × 6 controls configs × N seeds.
         </EmptyState>
@@ -127,7 +127,7 @@ export function BenchmarkPage() {
     <div className="flex h-full flex-col">
       {header}
       <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4">
-        {start.isError && <ErrorState error={start.error} retry={() => start.reset()} />}
+        {start.isError && <ErrorState error={start.error} retry={() => start.reset()} action="Dismiss" />}
         <p className="text-xs text-muted" data-testid="batch-summary">
           Batch <span className="font-mono text-text">{batch_id}</span> ·{" "}
           <span className="num text-text">{cells.reduce((n, c) => n + c.runs, 0)}</span> runs

@@ -120,7 +120,7 @@ export function ScenariosPage() {
               </button>
             </div>
             {!scenarios.data.can_run && <p className="text-xs text-muted">This server is read-only; runs cannot be started here.</p>}
-            {start.isError && <ErrorState error={start.error} retry={() => start.reset()} />}
+            {start.isError && <ErrorState error={start.error} retry={() => start.reset()} action="Dismiss" />}
           </form>
           <h3 className="mt-8 text-base font-semibold">Recent runs of this scenario started here</h3>
           {recent.isPending ? (
