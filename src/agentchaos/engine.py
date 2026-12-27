@@ -40,6 +40,7 @@ from agentchaos.llm import ProviderConfig, billed_cost_usd, estimated_cost_usd
 from agentchaos.proxy import FaultProxy, GroundTruthTracker, Recorder
 from agentchaos.results.states import Classification, ExecutionState
 from agentchaos.results.store import ResultsStore, RunMetrics
+from agentchaos.services.base import SQLITE_MAX_INT
 from agentchaos.services.cluster import ServiceCluster
 from agentchaos.tracing import get_tracer
 from agentchaos.workflows.order import OrderWorkflow
@@ -72,6 +73,10 @@ class RunConfig:
     mode: str = "deterministic"  # deterministic | replay | live
 
     def __post_init__(self) -> None:
+        # runs.seed is a SQLite INTEGER; a seed outside its range would run the
+        # whole workflow and then fail on the insert.
+        if not -SQLITE_MAX_INT - 1 <= self.seed <= SQLITE_MAX_INT:
+            raise ValueError(f"seed must be a signed 64-bit integer, got {self.seed}")
         unknown = set(self.controls) - set(CONTROL_NAMES)
         if unknown:
             raise ValueError(f"unknown controls: {sorted(unknown)}")

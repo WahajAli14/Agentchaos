@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agentchaos.bench import ALL_CONTROLS, run_matrix
+from agentchaos.bench import ALL_CONTROLS, check_seed_range, run_matrix
 from agentchaos.config import get_settings, log_provider_statuses
 from agentchaos.controls import CONTROL_NAMES
 from agentchaos.engine import Engine, RunConfig
@@ -189,6 +189,10 @@ def create_app(
     @api.post("/api/benchmark", status_code=201)
     async def start_benchmark(body: BenchmarkRequest) -> dict[str, Any]:
         runner = need_engine()
+        try:
+            check_seed_range(body.start_seed, body.seeds)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
         async with lock:
             batch_id = await run_matrix(runner, body.seeds, body.start_seed)
         return {"batch_id": batch_id}

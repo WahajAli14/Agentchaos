@@ -18,7 +18,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 - [x] `bench.py` (2026-12-25): seed count below 1 refused (f49eb17).
 - [x] `services/inventory.py`, `services/billing.py`, `services/notifications.py` (2026-12-28): fixed: integers past SQLite's range raised out of billing and orders instead of a 422 (D64). Left alone: an idempotent replay keeps answering the stored `202`/`4xx` after the deferred commit settles; D9 makes that deliberate.
 - [x] `faults.py`, `scheduler.py`, `clock.py`, `ids.py` (2026-12-28): no defect fixed. Left alone: `make_policy` raises `KeyError`, not `ValueError`, for an unknown fault type, but `RunConfig` refuses unknown types first, so it is unreachable. Waiting on the user: a fault hits a tool's first attempt even when that attempt was rejected (e.g. a garbled id), so a live `timeout_after_commit` could cover no commit; 0 stored runs affected (all 1209 `fault_injected` events checked), and changing it changes what a fault means.
-- [ ] `results/store.py`, `results/states.py`
+- [x] `results/store.py`, `results/states.py` (2026-12-28): fixed: a seed past SQLite's range answered 500 after running the whole workflow, and a benchmark range could store a partial batch (D65). Left alone: `recorded_at` has one-second resolution, so batches finished in the same second sort by id; ordering only.
 - [ ] `classifier.py`
 - [ ] `workflows/order.py`, `agent.py` (scripted agent)
 - [ ] `tracing.py`, `config.py`

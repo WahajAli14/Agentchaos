@@ -30,8 +30,15 @@ CONTROL_CONFIGS: tuple[tuple[str, ...], ...] = (
 )
 
 
+def check_seed_range(start_seed: int, seeds: int) -> None:
+    """Refuse a seed range before the first run, so a bad range stores no partial batch."""
+    for seed in (start_seed, start_seed + seeds - 1):
+        RunConfig("check", seed=seed)
+
+
 async def run_matrix(engine: Engine, seeds: int, start_seed: int) -> str:
     """Run the full matrix on an existing engine. Returns the new batch id."""
+    check_seed_range(start_seed, seeds)
     batch_id = f"batch_{engine.store.count_runs() + 1:06d}"
     for fault_type in FAULT_TYPES:
         for controls in CONTROL_CONFIGS:

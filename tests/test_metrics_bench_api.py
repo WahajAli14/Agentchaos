@@ -325,3 +325,24 @@ def test_seed_and_run_counts_must_be_positive() -> None:
     for bad in ("0", "-2"):
         with pytest.raises(argparse.ArgumentTypeError, match="at least 1"):
             positive_int(bad)
+
+
+async def test_seeds_beyond_sqlite_range_are_refused_before_anything_runs(
+    engine: Engine,
+) -> None:
+    # runs.seed is a SQLite INTEGER (signed 64-bit). A larger seed passed every
+    # check, ran the workflow on the mock services, then raised on the insert
+    # and answered 500.
+    app = create_app(engine.store, engine, web_dist=Path("/nonexistent"))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+        too_big = 2**63
+        run = await client.post("/api/runs", json={"seed": too_big})
+        assert run.status_code == 422
+        # The last seed of the batch must fit too, not only the first.
+        bench = await client.post("/api/benchmark", json={"seeds": 2, "start_seed": too_big - 1})
+        assert bench.status_code == 422
+        assert (await client.post("/api/runs", json={"seed": -too_big - 1})).status_code == 422
+    assert engine.store.count_runs() == 0
+    with pytest.raises(ValueError, match="seed"):
+        RunConfig("s", seed=too_big)
