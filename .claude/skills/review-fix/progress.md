@@ -26,7 +26,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 ## Web
 
 - [x] `pages/ScenariosPage.tsx` (2026-12-25): fixed false empty states and column overflow (c9fb389, 3e62a0f).
-- [ ] `pages/RunsPage.tsx`, `pages/RunDetailPane.tsx`, `components/Timeline.tsx`, `lib/timeline.ts`
+- [x] `pages/RunsPage.tsx`, `pages/RunDetailPane.tsx`, `components/Timeline.tsx`, `lib/timeline.ts` (2026-12-28): fixed: Enter on a focused control was swallowed (fix in `lib/useKeys.ts`); j/k then Enter after a click re-activated the clicked control; the count read "0 runs" while loading or after an error (DESIGN_REVIEW 14-16). Left alone: unknown event kinds (`agent_crashed`, `model_output_error`) show as raw JSON in the timeline; readable, and only 1 stored run has one.
 - [ ] `pages/BenchmarkPage.tsx`, `pages/InvariantsPage.tsx`, `pages/ProvidersPage.tsx`, `pages/SettingsPage.tsx`
 - [ ] `lib/api.ts`, `lib/useKeys.ts`, `lib/format.ts`
 

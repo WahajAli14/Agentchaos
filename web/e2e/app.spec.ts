@@ -102,10 +102,65 @@ test("run a scenario from the UI, read its timeline, then the benchmark updates"
   await expect(page.locator("tbody tr")).toHaveCount(2);
 });
 
+test("the Runs count never claims 0 runs while loading or after an error", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/runs", async (route) => {
+    await gate;
+    await route.fulfill({ status: 500, json: { detail: "results database unavailable" } });
+  });
+  await page.goto("/runs");
+  const count = page.getByTestId("runs-count");
+  await expect(count).toHaveText("loading runs");
+  release();
+  await expect(page.getByRole("alert")).toContainText("HTTP 500");
+  await expect(count).toHaveText("runs not loaded");
+  await page.unroute("**/api/runs");
+
+  // A failed background refetch keeps the cached rows on screen; the count
+  // must describe those rows, not claim nothing loaded.
+  await page.goto("/runs?batch=batch_000001");
+  await expect(count).toHaveText("360 runs");
+  await page.route("**/api/runs*", (route) => route.fulfill({ status: 500, json: { detail: "gone" } }));
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Settings");
+  await page.goBack();
+  await expect(page.getByRole("alert")).toContainText("HTTP 500");
+  await expect(page.locator("tbody tr")).toHaveCount(360);
+  await expect(count).toHaveText("360 runs");
+});
+
 test("an unknown run shows the real error and a retry", async ({ page }) => {
   await page.goto("/runs/run_999999");
   await expect(page.getByRole("alert")).toContainText("HTTP 404");
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("keyboard: Enter on a focused control activates it on the Runs screen", async ({ page }) => {
+  // The Runs screen binds Enter to "open the highlighted row". It used to
+  // cancel Enter everywhere, so a focused sort button or link did nothing.
+  await page.goto("/runs?batch=batch_000001&sort=run_id&dir=asc");
+  await expect(page.locator("#row-run_000001")).toBeVisible();
+  await page.getByRole("button", { name: "Seed" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/sort=seed/);
+  await page.getByRole("link", { name: "run_000003" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/runs\/run_000003/);
+  await expect(page.getByTestId("run-detail")).toContainText("run_000003");
+
+  // A clicked control keeps focus, but once j/k moves the cursor, Enter opens
+  // the highlighted row again ("Enter: open the highlighted row").
+  await page.goto("/runs?batch=batch_000001&sort=run_id&dir=asc");
+  await page.getByRole("button", { name: "Seed" }).click();
+  await expect(page).toHaveURL(/sort=seed&dir=asc/);
+  // Route changes render in a transition: wait for the re-sorted table itself.
+  await expect(page.getByRole("columnheader", { name: "Seed" })).toHaveAttribute("aria-sort", "ascending");
+  await page.keyboard.press("j");
+  const highlighted = await page.locator('tr[data-cursor="true"] a').innerText();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/runs/${highlighted}`));
+  await expect(page).toHaveURL(/sort=seed&dir=asc/);
 });
 
 test("keyboard: j/k and Enter in Runs, slash to filter, r to run, ? for help", async ({ page }) => {

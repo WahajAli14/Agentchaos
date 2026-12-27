@@ -75,6 +75,10 @@ export function RunsPage() {
   const visible = rows.slice(0, MAX_ROWS);
   const moveCursor = (step: number) => {
     if (!visible.length) return;
+    // Moving through the list takes focus off a clicked control, so the next
+    // Enter opens the highlighted row instead of re-activating that control.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
     const current = visible.findIndex((run) => run.run_id === (cursorRef.current ?? runId));
     const next = visible[Math.min(visible.length - 1, Math.max(0, current + step))] ?? visible[0];
     cursorRef.current = next.run_id;
@@ -172,8 +176,15 @@ export function RunsPage() {
               <EmptyState title="No runs match these filters">Clear the filter or choose another batch.</EmptyState>
             )}
           </div>
-          <div className="num border-t border-border px-2 py-1 text-xs text-muted">
-            {rows.length > MAX_ROWS ? `first ${MAX_ROWS} of ${rows.length} runs` : `${rows.length} runs`}
+          <div className="num border-t border-border px-2 py-1 text-xs text-muted" data-testid="runs-count">
+            {/* A failed refetch keeps cached rows: describe the rows whenever there are any. */}
+            {!runs.data
+              ? runs.isError
+                ? "runs not loaded"
+                : "loading runs"
+              : rows.length > MAX_ROWS
+                  ? `first ${MAX_ROWS} of ${rows.length} runs`
+                  : `${rows.length} runs`}
           </div>
         </div>
         <div className="min-w-0 flex-1 overflow-auto">

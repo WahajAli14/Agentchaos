@@ -10,6 +10,8 @@ export function useKeys(bindings: Record<string, (event: KeyboardEvent) => void>
       const target = event.target as HTMLElement | null;
       const typing = target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable);
       if (typing && event.key !== "Escape") return;
+      // Enter on a focused control activates it; a page shortcut must not take it over.
+      if (event.key === "Enter" && target instanceof Element && target.closest("a[href], button, summary, [role='button'], [role='link']")) return;
       const handler = latest.current[event.key];
       if (handler) {
         event.preventDefault();

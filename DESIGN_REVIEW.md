@@ -71,6 +71,21 @@ the denominator sits next to every count.
 | 14 | Scenarios | While the benchmark was still loading, or if the request failed, the evidence panel said "No benchmark runs for this scenario". The light screenshot had shown that false empty state since it was first taken, because the test only waited for the Run button. | Loading shows a skeleton and a failed request shows the error with a retry. The screenshot test now waits for the evidence table. |
 | 15 | Scenarios | `idempotency_client_only` ran into the next column at 1440px (listed as a known gap). | Config names wrap at underscores only (`<wbr>`), so no arbitrary Tailwind value is needed. |
 
+## Round 4: Runs, run detail and timeline (2026-12-28)
+
+Checked in a real browser (Playwright Chromium against `web/e2e/serve.sh`):
+loaded, loading, empty, filtered-empty and error states, an unknown run, both
+themes, reload, console and network errors.
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 14 | Runs | `useKeys` cancelled Enter on every element, so a focused sort header, "clear" button or link did nothing on Enter. | Enter on a focused link or button is left to the browser (unit and end-to-end tests). |
+| 15 | Runs | After a mouse click a sort header keeps focus, so j/k then Enter re-activated it instead of opening the highlighted row (found in code review). | j/k take focus off the clicked control. |
+| 16 | Runs | The footer read "0 runs" while loading and after an error. | It reads "loading runs" or "runs not loaded" when there is no data, and counts cached rows when a refetch fails. |
+
+Verdict: passes. The timeline reads every stored event payload; a read-only
+check of the stored results found none missing a field it uses.
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not
