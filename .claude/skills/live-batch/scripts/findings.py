@@ -6,13 +6,17 @@ from pathlib import Path
 
 from agentchaos.metrics import is_model_output_error
 from agentchaos.results.store import ResultsStore
+from agentchaos.results.verdicts import current_classification, verdicts
 
 s = ResultsStore(Path(sys.argv[1]))
 aborted, model_failed = set(), set(s.run_ids_with_event("model_output_error"))
 for rid, p in s.event_payloads("llm_error"):
     (model_failed if is_model_output_error(str(p.get("error", ""))) else aborted).add(rid)
 
-runs = [r for r in s.list_runs() if r["mode"] == "live" and r["final_state"] is not None]
+all_runs = s.list_runs()
+# Counted by today's verdict, as the README and live report are (D67).
+found = verdicts(s, runs=all_runs)
+runs = [r for r in all_runs if r["mode"] == "live" and r["final_state"] is not None]
 aborted_by_batch = Counter(
     r["batch_id"] + "/" + r["provider"] for r in runs if r["run_id"] in aborted
 )
@@ -46,7 +50,7 @@ tokens = defaultdict(list)
 for r in runs:
     evs = s.events(r["run_id"])
     m = model(r)
-    cls = r["classification"] or "indeterminate"
+    cls = current_classification(r, found) or "indeterminate"
     if r["controls"]:
         on[r["fault_type"]].append(
             (m, cls, r["duplicate_requests"], r["duplicate_committed_operations"], r["run_id"])
@@ -141,7 +145,15 @@ for r in runs:
             and p["change"] == "inserted"
             and p["row"]["order_id"] not in orders
         ):
-            garbled.append((r["run_id"], model(r), bool(r["controls"]), r["classification"]))
+            garbled.append(
+                (
+                    r["run_id"],
+                    model(r),
+                    bool(r["controls"]),
+                    current_classification(r, found),
+                    f"stored {r['classification']}",
+                )
+            )
     first, last = {}, None
     for e in evs:
         p = e["payload"]

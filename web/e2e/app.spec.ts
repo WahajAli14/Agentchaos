@@ -226,3 +226,73 @@ test("providers screen never shows a key and explains disabled providers", async
   await expect(page.getByText("No live runs stored")).toBeVisible();
   expect(await page.content()).not.toMatch(/gsk_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}/);
 });
+
+test("a stored run judged again by a newer invariant shows both verdicts and why", async ({ page }) => {
+  // The e2e data is a fresh benchmark, so no run is old; patch one run the
+  // way the API reports a run recorded before notification_references_existing_order.
+  const reason =
+    "Judged again with invariants added after this run was recorded: " +
+    "notification_references_existing_order fails. The stored verdict is kept; " +
+    "it was verified_recovery when the run ended.";
+  const patch = (run: Record<string, unknown>) => ({
+    ...run,
+    classification: "undetected_violation",
+    stored_classification: "verified_recovery",
+    rejudged: true,
+  });
+  await page.route("**/api/runs", async (route) => {
+    const response = await route.fetch();
+    const runs = (await response.json()) as Record<string, unknown>[];
+    await route.fulfill({ response, json: runs.map((r) => (r.run_id === "run_000001" ? patch(r) : r)) });
+  });
+  await page.route("**/api/runs/run_000001", async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    detail.outcome = {
+      ...patch(detail.outcome),
+      explanation:
+        "Invariants violated (notification_references_existing_order x1) and nothing in the run detected it.",
+      stored_explanation: "Order confirmed; every invariant holds.",
+    };
+    detail.verdict = {
+      stored_classification: "verified_recovery",
+      classification: "undetected_violation",
+      changed: true,
+      reason,
+      current_explanation:
+        "Invariants violated (notification_references_existing_order x1) and nothing in the run detected it.",
+      rechecked_invariants: [],
+    };
+    // An old run has no stored result for the new invariant: only the rechecked one.
+    detail.invariants = detail.invariants.filter(
+      (i: { invariant: string }) => i.invariant !== "notification_references_existing_order",
+    );
+    detail.invariants.push({
+      invariant: "notification_references_existing_order",
+      passed: false,
+      violations: [
+        { invariant: "notification_references_existing_order", entity_type: "notification", entity_id: "ntf_x", detail: { order_id: "ord_typo" } },
+      ],
+      rechecked: true,
+    });
+    await route.fulfill({ response, json: detail });
+  });
+  await page.goto("/runs/run_000001");
+  const row = page.getByRole("row").filter({ hasText: "run_000001" });
+  await expect(row.locator('[data-outcome="undetected_violation"]')).toBeVisible();
+  // The Outcome column has room for a marker only; the footer explains it.
+  await expect(row.getByTitle("judged again by a newer invariant; stored as verified_recovery")).toBeVisible();
+  await expect(page.getByTestId("runs-count")).toContainText("* judged again by a newer invariant");
+  const detail = page.getByTestId("run-detail");
+  const verdict = detail.getByTestId("verdict");
+  await expect(verdict.locator('[data-outcome="undetected_violation"]')).toBeVisible();
+  await expect(verdict).toContainText("Invariants violated (notification_references_existing_order x1)");
+  await expect(verdict.getByTestId("stored-verdict")).toContainText(reason);
+  await expect(verdict.getByTestId("stored-verdict")).toContainText(
+    "Stored explanation: Order confirmed; every invariant holds.",
+  );
+  await expect(verdict.getByTestId("stored-verdict").locator('[data-outcome="verified_recovery"]')).toBeVisible();
+  const rechecked = detail.getByRole("row").filter({ hasText: "notification_references_existing_order" });
+  await expect(rechecked).toContainText("checked now, added after this run");
+  await expect(rechecked).toContainText("ord_typo");
+});

@@ -16,7 +16,12 @@ export interface Run {
   provider: string | null;
   model: string | null;
   recorded_at: string;
+  /** Today's verdict; it differs from the stored one only for runs judged again (D67). */
   classification: Classification | null;
+  stored_classification?: Classification | null;
+  rejudged?: boolean;
+  /** Run detail only: the explanation recorded with the stored verdict. */
+  stored_explanation?: string;
   final_state: string | null;
   explanation: string | null;
   agent_believed_outcome: string | null;
@@ -54,8 +59,16 @@ export interface RunDetail {
   events: TimelineEvent[];
   mismatches: { seq: number; logical_ms: number; step: string; fault_type: string; explanation: string }[];
   reconciliation: { attempt: number; logical_ms: number; pending_operations: number; result: string }[];
-  invariants: { invariant: string; passed: boolean; violations: Violation[] }[];
+  /** `rechecked`: no stored result; checked now because it was added after the run. */
+  invariants: { invariant: string; passed: boolean; violations: Violation[]; rechecked: boolean }[];
   outcome: Run | null;
+  verdict: {
+    stored_classification: Classification | null;
+    classification: Classification | null;
+    changed: boolean;
+    reason: string | null;
+    current_explanation: string | null;
+  };
 }
 
 export interface Cell {

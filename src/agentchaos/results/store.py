@@ -338,7 +338,9 @@ class ResultsStore:
         with self.engine.connect() as conn:
             return int(conn.execute(select(func.count()).select_from(runs)).scalar_one())
 
-    def list_runs(self, batch_id: str | None = None) -> list[dict[str, Any]]:
+    def list_runs(
+        self, batch_id: str | None = None, *, run_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Runs joined with their outcome (outcome columns are None while unfinished)."""
         query = (
             select(runs, *[c for c in run_outcomes.c if c.name not in ("run_id", "recorded_at")])
@@ -347,15 +349,16 @@ class ResultsStore:
         )
         if batch_id is not None:
             query = query.where(runs.c.batch_id == batch_id)
+        if run_id is not None:
+            query = query.where(runs.c.run_id == run_id)
         with self.engine.connect() as conn:
             return [dict(row._mapping) for row in conn.execute(query)]
 
-    def all_invariant_results(self, batch_id: str) -> list[dict[str, Any]]:
-        query = (
-            select(invariant_results)
-            .join(runs, runs.c.run_id == invariant_results.c.run_id)
-            .where(runs.c.batch_id == batch_id)
-        )
+    def all_invariant_results(self, batch_id: str | None = None) -> list[dict[str, Any]]:
+        """Stored invariant results of one batch, or of every run."""
+        query = select(invariant_results).join(runs, runs.c.run_id == invariant_results.c.run_id)
+        if batch_id is not None:
+            query = query.where(runs.c.batch_id == batch_id)
         with self.engine.connect() as conn:
             return [dict(row._mapping) for row in conn.execute(query)]
 

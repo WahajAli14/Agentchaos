@@ -159,7 +159,14 @@ export function RunsPage() {
                         {controlsLabel(run.controls)}
                       </td>
                       <td className="num px-2 text-right text-xs">{run.seed}</td>
-                      <td className="px-2"><OutcomeBadge outcome={outcomeOf(run)} /></td>
+                      <td className="px-2">
+                        <OutcomeBadge outcome={outcomeOf(run)} />
+                        {run.rejudged && (
+                          <span className="ml-1 text-muted" title={`judged again by a newer invariant; stored as ${run.stored_classification}`}>
+                            *<span className="sr-only"> judged again</span>
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -185,6 +192,7 @@ export function RunsPage() {
               : rows.length > MAX_ROWS
                   ? `first ${MAX_ROWS} of ${rows.length} runs`
                   : `${rows.length} runs`}
+            {visible.some((run) => run.rejudged) && " · * judged again by a newer invariant"}
           </div>
         </div>
         <div className="min-w-0 flex-1 overflow-auto">

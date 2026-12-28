@@ -33,4 +33,8 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 ## Known, left alone
 
 - Two batches of the same kind started at the same moment could share a batch id. Needs simultaneous starts; not fixed.
-- Waiting on the user: a notification invariant would reclassify 5 stored `verified_recovery` Groq runs (D63).
+
+## Owner decisions (2026-12-28)
+
+- [x] Phase 1, D63 option C (D67): added `notification_references_existing_order`; stored runs are judged again at report time by `results/verdicts.py`, never rewritten. Rebuilding all 711 stored runs from their events reproduced all 3,555 stored invariant results; 6 Groq runs change (`run_000367`, `run_000385`, `run_000417`, `run_000570`, `run_000573`, `run_000610`, all `verified_recovery` -> `undetected_violation`; `run_000367` is provider-aborted, so 5 counted). The D60/D62 invariants change none. Benchmark unchanged.
+

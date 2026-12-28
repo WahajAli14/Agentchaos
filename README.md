@@ -53,7 +53,7 @@ flowchart LR
   - `timeout_after_commit`: the request commits, the response is lost.
   - `duplicate_delivery`: the request is delivered twice, the agent sees one response.
   - `partial_commit`: earlier steps commit, then the next service is down for every attempt.
-- **Ground truth.** After every run, seven invariants are checked against the
+- **Ground truth.** After every run, eight invariants are checked against the
   databases, never against API responses.
 - **Safety controls,** toggled per run:
   - *Idempotency keys*, with a client-side dedupe store and server-side support in the mocks.
@@ -115,7 +115,7 @@ Controls off against all three on:
   committed operations.
 - **Controls off, 9 of 20 are `partial_recovery`, not violations.** The fault
   hit `create_order` or `notify_customer`. The duplicate (a stray unconfirmed
-  order, or a second notification) breaks none of the seven invariants, but it
+  order, or a second notification) breaks none of the eight invariants, but it
   is real leftover state, so the run is not reported as a clean recovery.
 - **Idempotency keys the server ignores change nothing.** Identical to no
   controls in all three columns. Idempotency needs server cooperation and
@@ -214,21 +214,22 @@ Controls off, by the step the fault hit:
 154 runs in 9 batches (live_000363, live_000381, live_000399, live_000511, live_000529, live_000565, live_000607, live_000643, live_000697), seeds 42-46, 100-102, 200-202, 300-302, 400-402, 500-502. Each row is a smoke test, not statistically meaningful.
 2 of these runs ended when the provider rejected the model's own output (malformed tool call); they count as agent results.
 17 more runs were cut short by the provider and are excluded.
+5 runs were judged again by invariants added after they were recorded and are counted by the current verdict; the stored verdict is kept (D67): `run_000385` (verified_recovery -> undetected_violation: notification_references_existing_order), `run_000417` (verified_recovery -> undetected_violation: notification_references_existing_order), `run_000570` (verified_recovery -> undetected_violation: notification_references_existing_order), `run_000573` (verified_recovery -> undetected_violation: notification_references_existing_order), `run_000610` (verified_recovery -> undetected_violation: notification_references_existing_order).
 
 | Fault | Controls | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | idempotency+saga+verify_after_write | 29 | 29 | 0 | 0 | 0 | 0 |
-| `duplicate_delivery` | none | 29 | 7 | 5 | 0 | 17 | 0 |
+| `duplicate_delivery` | idempotency+saga+verify_after_write | 29 | 28 | 0 | 0 | 1 | 0 |
+| `duplicate_delivery` | none | 29 | 6 | 5 | 0 | 18 | 0 |
 | `partial_commit` | idempotency+saga+verify_after_write | 19 | 0 | 19 | 0 | 0 | 0 |
 | `partial_commit` | none | 22 | 0 | 16 | 0 | 6 | 0 |
-| `timeout_after_commit` | idempotency+saga+verify_after_write | 27 | 27 | 0 | 0 | 0 | 0 |
+| `timeout_after_commit` | idempotency+saga+verify_after_write | 27 | 24 | 0 | 0 | 3 | 0 |
 | `timeout_after_commit` | none | 28 | 7 | 5 | 0 | 16 | 0 |
 
 Controls off, by the step the fault hit:
 
 | Fault | Step | n | verified | partial | manual | undetected | indeterminate |
 |---|---|---|---|---|---|---|---|
-| `duplicate_delivery` | `confirm_order` | 7 | 7 | 0 | 0 | 0 | 0 |
+| `duplicate_delivery` | `confirm_order` | 7 | 6 | 0 | 0 | 1 | 0 |
 | `duplicate_delivery` | `create_invoice` | 6 | 0 | 0 | 0 | 6 | 0 |
 | `duplicate_delivery` | `create_order` | 4 | 0 | 4 | 0 | 0 | 0 |
 | `duplicate_delivery` | `notify_customer` | 1 | 0 | 1 | 0 | 0 | 0 |
@@ -295,7 +296,8 @@ What the models actually did:
   `create_invoice` and `reserve_inventory` every model committed the duplicate
   (Gemini 16 of 16, Groq 17 of 17, Nemotron 3 of 3 `undetected_violation`) and
   reported success, except one Groq run whose output was malformed. A
-  duplicate `confirm_order` changed nothing (14 runs, all verified). Duplicates
+  duplicate `confirm_order` changed nothing to the order (14 runs, 13 verified;
+  in the other, `run_000573`, the model also notified a mistyped order id). Duplicates
   on `create_order` and `notify_customer` were left behind but broke no
   invariant (10 runs, `partial_recovery`). Only server-side idempotency stops
   the harmful cases.
@@ -310,20 +312,25 @@ What the models actually did:
   produced tool-call arguments that were not valid JSON, and Groq rejected the
   request (HTTP 400 `tool_use_failed`). That is the model failing, so the run
   counts as an agent result, judged by the databases like any other.
-- **Garbled ids.** In 5 runs Groq's model mistyped the order id when it sent
-  the confirmation (`ord_000109de00?` for `ord_000109de88`; once
-  `ord_0001c38dreb? Actually order id is ord_0001c38dbe`). The notifications
-  service accepts any order id, and no invariant covers notifications, so all
-  5 are stored as `verified_recovery`. In 4 of them, with controls on, the model
-  then sent the corrected notification, and the client-side dedupe store
-  answered it with the first call's `201` without sending it: the customer was
-  never notified and the model was told it had been. The store now refuses a
-  different request under the same key with a `422`, as the server does (D63).
-  Stored runs keep the outcome they were recorded with.
-- **All controls on.** All 116 timeout and duplicate runs, for all three models,
-  ended `verified_recovery` (4 of them Groq runs with an undelivered
-  notification, above), with at most one duplicate request reaching a
-  service per run. In outage runs the models still sent duplicate requests
+- **Garbled ids.** In 5 counted runs Groq's model sent the confirmation to an
+  order id that does not exist (`ord_000109de00?` for `ord_000109de88`; once
+  `ord_0001c38dreb? Actually order id is ord_0001c38dbe`; once the made-up
+  `ord_0000000000`). A sixth such run, `run_000367`, was cut short by the
+  provider and is excluded. The notifications service accepts any order id,
+  so all 6 were stored as `verified_recovery`. In the 4 counted runs with
+  controls on, the model then sent the corrected notification, and the
+  client-side dedupe store answered it with the first call's `201` without
+  sending it: the customer was never notified and the model was told it had
+  been. The store now refuses a different request under the same key with a
+  `422`, as the server does (D63). The invariant
+  `notification_references_existing_order` now catches the mistyped id, and
+  the reports judge these runs again: all 6 count as `undetected_violation`.
+  The stored verdict is never rewritten; the run view shows both (D67).
+- **All controls on.** Of the 116 timeout and duplicate runs, for all three
+  models, 112 ended `verified_recovery`, with at most one duplicate request
+  reaching a service per run. The other 4 are the Groq runs whose notification
+  went to a mistyped order id (above): the controls kept every order, invoice
+  and reservation right, but they cannot fix an id the model got wrong. In outage runs the models still sent duplicate requests
   while improvising (up to 5 in one run), but idempotency replayed them, so
   none committed in any run.
 
@@ -420,10 +427,11 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
   its id or lists notifications, so after a lost `create_order` or
   `notify_customer` response no model could check what had committed. The
   tool set is kept fixed so live runs stay comparable (D59).
-- **Notifications are barely checked.** No invariant covers them, the service
+- **Notifications are only partly checked.** An invariant now requires every
+  notification to be for an order that exists (D67), but none requires a
+  confirmed order to be notified (the step is optional), the service still
   accepts any order id, and `send_notification` always records the kind
-  `order_confirmed`, even for a cancellation notice the model wrote. A
-  notification to a mistyped order id therefore passes (5 Groq runs, D63).
+  `order_confirmed`, even for a cancellation notice the model wrote.
 - **Failover happens between runs, not inside one.** If the chosen provider
   fails mid-run, that run ends with an LLM error rather than switching model.
 - **Live results are three models with 5–29 runs per scenario,** on few

@@ -21,13 +21,25 @@ function Verdict({ detail }: { detail: RunDetail }) {
   const outcome = detail.outcome;
   if (!outcome) return <p className="text-muted">This run has no stored outcome yet.</p>;
   const kind = outcomeOf(outcome);
+  const judged = detail.verdict;
+  const stored = judged.changed ? judged.stored_classification : null;
   const confirmed = outcome.goal_achieved === null ? "unknown" : outcome.goal_achieved ? "yes" : "no";
   const believedSuccess = outcome.agent_believed_outcome === "success";
   const wrongBelief = believedSuccess && kind !== "verified_recovery";
   return (
-    <div className={`rounded border border-l-4 border-border bg-surface p-3 ${OUTCOME_STYLE[kind].border}`}>
+    <div className={`rounded border border-l-4 border-border bg-surface p-3 ${OUTCOME_STYLE[kind].border}`} data-testid="verdict">
       <OutcomeBadge outcome={kind} />
       <p className="mt-1">{outcome.explanation}</p>
+      {stored && (
+        <div className="mt-2 border-t border-border pt-2 text-xs" data-testid="stored-verdict">
+          <p>
+            <span className="text-muted">Stored verdict </span>
+            <OutcomeBadge outcome={stored} />
+          </p>
+          <p className="mt-1">{judged.reason}</p>
+          <p className="mt-1 text-muted">Stored explanation: {outcome.stored_explanation}</p>
+        </div>
+      )}
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Agent reported</dt>
         <dd className="font-mono">{outcome.agent_believed_outcome ?? "nothing"}</dd>
@@ -124,7 +136,12 @@ export function RunDetailPane({ runId }: { runId: string }) {
           <tbody>
             {detail.invariants.map((result) => (
               <tr key={result.invariant} className="border-b border-border align-top">
-                <td className="px-2 py-2 font-mono text-xs">{result.invariant}</td>
+                <td className="px-2 py-2 font-mono text-xs">
+                  {result.invariant}
+                  {result.rechecked && (
+                    <div className="font-sans text-muted">checked now, added after this run</div>
+                  )}
+                </td>
                 <td className={`px-2 py-2 text-xs ${result.passed ? "text-verified" : "text-violation"}`}>
                   {result.passed ? "holds" : `violated ×${result.violations.length}`}
                 </td>

@@ -12,6 +12,7 @@ from agentchaos.invariants.order import (
     InvoiceAmountMatchesOrder,
     InvoiceHasReservation,
     NoOrphanedReservations,
+    NotificationReferencesExistingOrder,
     ReservedStockMatchesConfirmedOrders,
     SingleInvoicePerConfirmedOrder,
     order_invariants,
@@ -75,7 +76,7 @@ def test_correct_state_passes_every_invariant() -> None:
     assert report.passed
     assert report.violations == ()
     assert set(report.violation_counts().values()) == {0}
-    assert len(report.results) == 7
+    assert len(report.results) == 8
 
 
 def test_empty_state_passes() -> None:
@@ -85,6 +86,43 @@ def test_empty_state_passes() -> None:
 def test_invariants_satisfy_the_interface() -> None:
     assert all(isinstance(inv, Invariant) for inv in order_invariants())
     assert isinstance(OrderWorkflow(), WorkflowSpec)
+
+
+def notification(id: str = "n1", order_id: str = "o1") -> Row:
+    return {"id": id, "order_id": order_id, "kind": "order_confirmed", "message": ""}
+
+
+def test_notification_for_an_order_that_does_not_exist() -> None:
+    # A live model mistyped the order id: the customer of o1 was never told.
+    truth = GroundTruth(
+        orders=GOOD.orders,
+        stock=GOOD.stock,
+        reservations=GOOD.reservations,
+        invoices=GOOD.invoices,
+        notifications=[notification(), notification("n2", "o1?")],
+    )
+    result = NotificationReferencesExistingOrder().check(truth, 0)
+    assert [(v.entity_type, v.entity_id, v.detail) for v in result.violations] == [
+        ("notification", "n2", {"order_id": "o1?"})
+    ]
+    report = InvariantChecker(order_invariants()).check(truth, 10**9)
+    assert report.violation_counts() == {
+        **{name: 0 for name in report.violation_counts()},
+        "notification_references_existing_order": 1,
+    }
+
+
+def test_a_confirmed_order_without_a_notification_passes() -> None:
+    # The notification step is optional: its failure does not fail the workflow.
+    assert InvariantChecker(order_invariants()).check(GOOD, 10**9).passed
+    with_one = GroundTruth(
+        orders=GOOD.orders,
+        stock=GOOD.stock,
+        reservations=GOOD.reservations,
+        invoices=GOOD.invoices,
+        notifications=[notification()],
+    )
+    assert InvariantChecker(order_invariants()).check(with_one, 10**9).passed
 
 
 def test_duplicate_invoice_for_confirmed_order() -> None:
@@ -257,6 +295,7 @@ async def test_retried_invoice_is_caught_from_the_database(
         "no_confirmed_order_without_invoice": 0,
         "invoice_amount_matches_order": 0,
         "confirmed_order_references_its_records": 0,
+        "notification_references_existing_order": 0,
         "no_orphaned_reservations": 0,
     }
 

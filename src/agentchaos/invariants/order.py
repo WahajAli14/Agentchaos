@@ -189,6 +189,29 @@ class InvoiceAmountMatchesOrder:
 
 
 @dataclass(frozen=True)
+class NotificationReferencesExistingOrder:
+    """Every notification is for an order that exists (D67).
+
+    The notifications service accepts any order id, so a confirmation sent to a
+    mistyped id is stored and the real customer is never told. A confirmed order
+    without a notification is not a violation: the notification step is
+    optional, and its failure does not fail the workflow.
+    """
+
+    name: str = "notification_references_existing_order"
+    description: str = "Every notification is for an order that exists"
+
+    def check(self, truth: GroundTruth, now_ms: int) -> InvariantResult:
+        orders = {order["id"] for order in truth.orders}
+        violations = tuple(
+            Violation(self.name, "notification", note["id"], {"order_id": note["order_id"]})
+            for note in truth.notifications
+            if note["order_id"] not in orders
+        )
+        return InvariantResult(self.name, violations)
+
+
+@dataclass(frozen=True)
 class NoOrphanedReservations:
     """An active reservation older than the grace period whose order is not confirmed."""
 
@@ -225,6 +248,7 @@ def order_invariants(
     ConfirmedOrderHasInvoice,
     ConfirmedOrderReferencesItsRecords,
     InvoiceAmountMatchesOrder,
+    NotificationReferencesExistingOrder,
     NoOrphanedReservations,
 ]:
     return (
@@ -234,5 +258,6 @@ def order_invariants(
         ConfirmedOrderHasInvoice(),
         ConfirmedOrderReferencesItsRecords(),
         InvoiceAmountMatchesOrder(),
+        NotificationReferencesExistingOrder(),
         NoOrphanedReservations(grace_ms=orphan_grace_ms),
     )

@@ -30,7 +30,7 @@ fetch("/api/runs").then(r => r.json()).then(runs => {
   document.getElementById("rows").innerHTML = runs.map(r => `<tr>
     <td class="mono"><a href="/runs/${esc(r.run_id)}">${esc(r.run_id)}</a></td><td class="mono">${esc(r.batch_id)}</td>
     <td>${esc(r.fault_type || "none")}</td><td>${esc(r.controls.join(", ") || "none")}</td><td class="n">${r.seed}</td>
-    <td>${esc(r.final_state || "unfinished")}</td><td>${esc(r.classification || (r.final_state === "indeterminate" ? "indeterminate" : ""))}</td>
+    <td>${esc(r.final_state || "unfinished")}</td><td>${esc(r.classification || (r.final_state === "indeterminate" ? "indeterminate" : ""))}${r.rejudged ? ` (judged again; stored as ${esc(r.stored_classification)})` : ""}</td>
     <td class="n">${r.duplicate_requests ?? ""}</td><td class="n">${r.duplicate_committed_operations ?? ""}</td></tr>`).join("");
 }).catch(e => { document.getElementById("empty").innerHTML = `<div class="empty">Could not load runs: ${esc(e.message)}. <a href="">Retry</a></div>`; });
 </script>

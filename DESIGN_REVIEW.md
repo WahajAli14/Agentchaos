@@ -99,6 +99,12 @@ The Providers health check was never pressed (no provider calls).
 | 18 | Benchmark, Providers, Scenarios | A failed action (Run matrix, health check, run scenario) offered "Retry", but the button only cleared the message. | The button says "Dismiss"; "Retry" stays where it really refetches. |
 | 19 | All (lib/api.ts) | A 422 showed FastAPI's raw validation JSON (`[{"type":"greater_than_equal","loc":["body","seeds"],...}]`); a JSON error body without `detail` showed "undefined". | Validation errors read `seeds: Input should be greater than or equal to 1`; a body without `detail` keeps the HTTP status text. |
 
+### Round 6 (2026-12-28): verdicts judged again (D67)
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 20 | Runs, run detail | A stored run can now have two verdicts: the one recorded and the one today's invariants give it. Showing only one would either hide the stored record or keep counting a run the reports no longer count. | The badge shows the current verdict with a `*` marker (tooltip and screen-reader text "judged again"); the list footer explains the marker, since a "judged again" label did not fit the Outcome column. The verdict panel shows the stored verdict, the reason and the stored explanation, and the invariants table marks an invariant checked after the run as "checked now, added after this run". |
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not

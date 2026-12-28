@@ -5,11 +5,14 @@ from collections import Counter
 from pathlib import Path
 
 from agentchaos.results.store import ResultsStore
+from agentchaos.results.verdicts import current_classification, verdicts
 
 s = ResultsStore(Path(sys.argv[1]))
 problems: list[tuple] = []
 checked = Counter()
-for run in s.list_runs():
+all_runs = s.list_runs()
+found = verdicts(s, runs=all_runs)  # today's verdict, as every report counts it (D67)
+for run in all_runs:
     rows: dict[tuple[str, str], dict] = {}
     for e in s.events(run["run_id"]):
         if e["kind"] != "state_change":
@@ -42,7 +45,14 @@ for run in s.list_runs():
             )
         if bad:
             problems.append(
-                (run["run_id"], run["mode"], run["provider"], run["classification"], bad)
+                (
+                    run["run_id"],
+                    run["mode"],
+                    run["provider"],
+                    current_classification(run, found),
+                    f"stored {run['classification']}",
+                    bad,
+                )
             )
 print("confirmed orders checked:", dict(checked))
 print("with a bad reference:", len(problems))

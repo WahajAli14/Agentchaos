@@ -64,7 +64,10 @@ lost-response behaviour per model and step, duplicate-delivery outcomes, outage
 beliefs and token ranges, controls-on maxima, model-output errors, aborted runs
 per batch, cost and latency ranges, garbled-id notifications and swallowed or
 refused dedupe calls. `references.py` checks every confirmed order points at its
-own live records.
+own live records. Both count each run by its current verdict from
+`agentchaos.results.verdicts`, the same function the README tables, API and UI
+use, and print the stored verdict beside it where a newer invariant changed it
+(D67).
 
 Then:
 1. `make live-report WRITE=README.md` regenerates the tables between the

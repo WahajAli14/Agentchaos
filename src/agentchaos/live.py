@@ -30,6 +30,7 @@ from agentchaos.llm_pool import ProviderPool
 from agentchaos.metrics import controls_label
 from agentchaos.proxy import Recorder
 from agentchaos.results.store import ResultsStore
+from agentchaos.results.verdicts import verdict
 from agentchaos.services.cluster import ServiceCluster
 
 SMOKE_CONTROLS: tuple[tuple[str, ...], ...] = ((), ALL_CONTROLS)
@@ -148,9 +149,7 @@ async def smoke(
                     ),
                     data_dir / "traces",
                 )
-                outcome = (
-                    summary.classification.value if summary.classification else summary.state.value
-                )
+                outcome = judged_outcome(store, summary)
                 if summary.trace and summary.trace[-1].get("believed_outcome") == (PROVIDER_ERROR):
                     outcome = f"provider_aborted ({outcome} in the databases)"
                 tally.setdefault((model, fault_type, label), Counter())[outcome] += 1
@@ -172,17 +171,23 @@ async def smoke(
     return 0
 
 
+def judged_outcome(store: ResultsStore, summary: RunSummary) -> str:
+    """A finished run's outcome as every report counts it (D67)."""
+    judged = verdict(store, summary.run_id)
+    return (judged.current if judged else None) or summary.state.value
+
+
 async def replay(settings: Settings, trace_file: Path, controls: tuple[str, ...]) -> int:
     store = ResultsStore(settings.results_db_path)
     cluster = ServiceCluster(settings.services_dir, seed=settings.default_seed)
     engine = Engine(cluster, store, settings.data_dir / "control")
     try:
         summary = await replay_trace(engine, json.loads(trace_file.read_text()), controls)
+        outcome = judged_outcome(store, summary)
     finally:
         engine.close()
         cluster.close()
         store.close()
-    outcome = summary.classification.value if summary.classification else summary.state.value
     print(f"{summary.run_id} replay [{controls_label(controls)}] -> {outcome}")
     print(summary.explanation)
     return 0
@@ -252,6 +257,16 @@ def live_report(store: ResultsStore) -> str:
             lines.append(
                 f"{model['agent_crashed_runs']} more runs ended when the harness crashed "
                 "and are excluded."
+            )
+        if model["rejudged"]:
+            changed = ", ".join(
+                f"`{r['run_id']}` ({r['stored']} -> {r['current']}: {', '.join(r['invariants'])})"
+                for r in model["rejudged"]
+            )
+            lines.append(
+                f"{model['rejudged_runs']} runs were judged again by invariants added after "
+                f"they were recorded and are counted by the current verdict; the stored "
+                f"verdict is kept (D67): {changed}."
             )
         header = " | ".join(SHORT_OUTCOMES.get(name, name) for name in OUTCOME_COLUMNS)
         lines += [

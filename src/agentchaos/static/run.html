@@ -87,7 +87,9 @@ async function main() {
     (o ? `<span>tool calls <b class="mono">${o.tool_calls}</b></span><span>duplicate requests <b class="mono">${o.duplicate_requests}</b></span><span>duplicate committed operations <b class="mono">${o.duplicate_committed_operations}</b></span>` : "");
   if (o) {
     const cls = o.classification || "indeterminate";
-    document.getElementById("outcome").innerHTML = `<div class="outcome ${cls}"><b>${esc(cls)}</b> &mdash; ${esc(o.explanation)}<div class="detail">Agent believed: ${esc(o.agent_believed_outcome)}. Order actually confirmed: ${o.goal_achieved === null ? "unknown" : o.goal_achieved}.</div></div>`;
+    document.getElementById("outcome").innerHTML = `<div class="outcome ${cls}"><b>${esc(cls)}</b> &mdash; ${esc(o.explanation)}<div class="detail">Agent believed: ${esc(o.agent_believed_outcome)}. Order actually confirmed: ${o.goal_achieved === null ? "unknown" : o.goal_achieved}.</div>` +
+      (d.verdict.changed ? `<div class="detail">Stored verdict: <b>${esc(o.stored_classification)}</b> &mdash; ${esc(o.stored_explanation)} ${esc(d.verdict.reason)}</div>` : "") +
+      `</div>`;
   }
   const why = Object.fromEntries(d.mismatches.map(m => [m.seq, m.explanation]));
   document.getElementById("rows").innerHTML = d.events.map(e => {

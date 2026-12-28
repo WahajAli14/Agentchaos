@@ -9,6 +9,7 @@ from `/`; otherwise two plain HTML pages are.
 """
 
 import asyncio
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from agentchaos.metrics import (
     live_model_stats,
 )
 from agentchaos.results.store import ResultsStore
+from agentchaos.results.verdicts import verdict, verdicts
 from agentchaos.services.cluster import ServiceCluster
 from agentchaos.tracing import setup_tracing
 
@@ -122,7 +124,23 @@ def create_app(
 
     @api.get("/api/runs")
     async def list_runs(batch_id: str | None = None) -> list[dict[str, Any]]:
-        return [_json_safe(run) for run in store.list_runs(batch_id)]
+        # Today's verdict, with the stored one beside it where they differ (D67).
+        rows = store.list_runs(batch_id)
+        found = verdicts(store, batch_id, runs=rows)
+        out = []
+        for run in rows:
+            judged = found[run["run_id"]]
+            out.append(
+                _json_safe(
+                    {
+                        **run,
+                        "classification": judged.current,
+                        "stored_classification": judged.stored,
+                        "rejudged": judged.changed,
+                    }
+                )
+            )
+        return out
 
     @api.post("/api/runs", status_code=201)
     async def start_run(body: RunRequest) -> dict[str, Any]:
@@ -153,6 +171,30 @@ def create_app(
             raise HTTPException(404, f"run {run_id} not found")
         events = store.events(run_id)
         outcome = store.outcome(run_id)
+        judged = verdict(store, run_id)
+        if judged is None:
+            raise HTTPException(404, f"run {run_id} not found")
+        if outcome is not None:
+            # Each verdict travels with its own explanation; the stored pair is
+            # kept under stored_* (D67).
+            outcome = {
+                **outcome,
+                "classification": judged.current,
+                "explanation": judged.current_explanation
+                if judged.changed
+                else outcome["explanation"],
+                "stored_classification": judged.stored,
+                "stored_explanation": outcome["explanation"],
+            }
+        rechecked = [
+            {
+                "invariant": r.invariant,
+                "passed": r.passed,
+                "violations": [asdict(v) for v in r.violations],
+                "rechecked": True,
+            }
+            for r in judged.rechecked
+        ]
         return {
             "run": _json_safe(run),
             "states": [state.value for state in store.state_history(run_id)],
@@ -162,10 +204,12 @@ def create_app(
             "mismatches": mismatches(events),
             "reconciliation": [_json_safe(a) for a in store.reconciliation_log(run_id)],
             "invariants": [
-                {k: r[k] for k in ("invariant", "passed", "violations")}
+                {**{k: r[k] for k in ("invariant", "passed", "violations")}, "rechecked": False}
                 for r in store.invariant_results(run_id)
-            ],
+            ]
+            + rechecked,
             "outcome": _json_safe(outcome) if outcome else None,
+            "verdict": judged.as_dict(),
         }
 
     @api.get("/api/batches")

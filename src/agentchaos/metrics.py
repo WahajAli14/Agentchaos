@@ -9,6 +9,11 @@ from typing import Any
 from agentchaos.llm import is_model_output_error
 from agentchaos.results.states import Classification
 from agentchaos.results.store import ResultsStore
+from agentchaos.results.verdicts import (
+    current_classification,
+    judged_invariant_results,
+    verdicts,
+)
 
 INDETERMINATE = "indeterminate"
 OUTCOME_COLUMNS = (*[c.value for c in Classification], INDETERMINATE)
@@ -89,7 +94,10 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
     """One cell per (fault type, controls) for a batch, in first-seen order."""
     cells: dict[tuple[str, str], Cell] = {}
     by_run: dict[str, Cell] = {}
-    for run in store.list_runs(batch_id):
+    # Counted by today's invariants; stored verdicts are kept beside them (D67).
+    rows = store.list_runs(batch_id)
+    found = verdicts(store, batch_id, runs=rows)
+    for run in rows:
         key = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
         cell = cells.setdefault(key, Cell(*key))
         cell.run_ids.append(run["run_id"])
@@ -98,14 +106,14 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
             continue
         by_run[run["run_id"]] = cell
         cell.runs += 1
-        cell.outcomes[run["classification"] or INDETERMINATE] += 1
+        cell.outcomes[current_classification(run, found) or INDETERMINATE] += 1
         cell.duplicate_requests += run["duplicate_requests"]
         cell.duplicate_committed_operations += run["duplicate_committed_operations"]
         cell.tool_calls += run["tool_calls"]
         if run["latency_ms"] is not None:
             cell.latencies.append(run["latency_ms"])
     per_run: Counter[str] = Counter()
-    for result in store.all_invariant_results(batch_id):
+    for result in judged_invariant_results(store, batch_id, found):
         if not result["passed"] and result["run_id"] in by_run:
             by_run[result["run_id"]].violations[result["invariant"]] += len(result["violations"])
             per_run[result["run_id"]] += len(result["violations"])
@@ -174,7 +182,9 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
             aborted.add(run_id)
     # A run whose agent code crashed says nothing about the model either (D61).
     crashed = store.run_ids_with_event("agent_crashed")
-    for run in store.list_runs():
+    rows = store.list_runs()
+    found = verdicts(store, runs=rows)
+    for run in rows:
         if run["mode"] != "live" or run["final_state"] is None:
             continue
         key = (run["provider"] or "unknown", run["model"] or "unknown")
@@ -194,6 +204,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "provider_aborted_runs": 0,
                 "agent_crashed_runs": 0,
                 "model_output_error_runs": 0,
+                "rejudged": [],
                 "scenarios": {},
                 "steps": {},
             },
@@ -207,7 +218,17 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         group["runs"] += 1
         if run["run_id"] in model_failed:
             group["model_output_error_runs"] += 1
-        outcome = run["classification"] or INDETERMINATE
+        outcome = current_classification(run, found) or INDETERMINATE
+        judged = found.get(run["run_id"])
+        if judged is not None and judged.changed:
+            group["rejudged"].append(
+                {
+                    "run_id": run["run_id"],
+                    "stored": judged.stored,
+                    "current": judged.current,
+                    "invariants": sorted(r.invariant for r in judged.rechecked if not r.passed),
+                }
+            )
         group["outcomes"][outcome] += 1
         # Totals mix faults and controls; per scenario is the comparable view.
         cell = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
@@ -257,6 +278,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                     for (fault_type, step), counts in sorted(steps.items())
                 ],
                 "outcomes": {name: group["outcomes"][name] for name in OUTCOME_COLUMNS},
+                "rejudged_runs": len(group["rejudged"]),
                 "verified_runs": verified,
                 "tokens_per_verified_run": (group["prompt_tokens"] + group["completion_tokens"])
                 / verified
@@ -272,6 +294,12 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                     f"; {group['model_output_error_runs']} of these ended when the provider"
                     " rejected the model's own output (counted)"
                     if group["model_output_error_runs"]
+                    else ""
+                )
+                + (
+                    f"; {len(group['rejudged'])} judged again by invariants added after they"
+                    " were recorded, counted by the current verdict"
+                    if group["rejudged"]
                     else ""
                 )
                 + (
@@ -293,7 +321,9 @@ def invariant_breakdown(
     store: ResultsStore, batch_id: str, descriptions: dict[str, str]
 ) -> list[dict[str, Any]]:
     """Per invariant: where it was violated in a batch, with example records."""
-    runs = {run["run_id"]: run for run in store.list_runs(batch_id)}
+    rows = store.list_runs(batch_id)
+    runs = {run["run_id"]: run for run in rows}
+    found = verdicts(store, batch_id, runs=rows)
     out: dict[str, dict[str, Any]] = {
         name: {
             "invariant": name,
@@ -306,7 +336,7 @@ def invariant_breakdown(
         }
         for name, description in descriptions.items()
     }
-    for result in store.all_invariant_results(batch_id):
+    for result in judged_invariant_results(store, batch_id, found):
         entry = out.get(result["invariant"])
         run = runs.get(result["run_id"])
         if entry is None or run is None:
