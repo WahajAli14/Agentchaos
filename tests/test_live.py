@@ -706,3 +706,35 @@ def test_splice_report_replaces_only_the_marked_block() -> None:
     )
     with pytest.raises(ValueError, match="markers"):
         splice_report("no markers here", "new")
+
+
+async def test_a_smoke_batch_that_fails_to_start_removes_its_work_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm_pool import ProviderPool
+    from agentchaos.results.store import ResultsStore
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    model = FreshNaiveModel()
+
+    async def no_probe(self: ProviderPool) -> None:
+        for member in self.members:
+            member.health_checked = True
+
+    def locked(self: ResultsStore, prefix: str) -> str:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(
+        ProviderPool, "from_settings", classmethod(lambda cls, s, c: cls.from_providers([model]))
+    )
+    monkeypatch.setattr(ProviderPool, "health_check", no_probe)
+    monkeypatch.setattr(ResultsStore, "reserve_batch_id", locked)
+    with pytest.raises(RuntimeError, match="locked") as caught:
+        await live.smoke(settings, 1, provider_name="fake")
+    # The traceback is still held (as a caller that logs it would): cleanup must
+    # not depend on the garbage collector closing the batch's frame.
+    assert caught.traceback
+    assert not any((tmp_path / "work").iterdir())

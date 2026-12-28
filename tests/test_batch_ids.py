@@ -2,6 +2,7 @@
 
 import asyncio
 import multiprocessing
+import os
 from pathlib import Path
 from typing import Any
 
@@ -136,3 +137,122 @@ def test_opening_the_store_to_read_never_changes_the_schema(tmp_path: Path) -> N
     store.reserve_batch_id("batch")
     store.close()
     assert {"batches", "batches_no_update", "batches_no_delete"} <= tables()
+
+
+def test_two_benchmark_processes_on_one_data_dir_each_get_the_solo_result(
+    tmp_path: Path,
+) -> None:
+    """Concurrent batches must not share the mock services or the dedupe store."""
+    import subprocess
+    import sys
+
+    def bench(data_dir: Path) -> "subprocess.Popen[str]":
+        return subprocess.Popen(
+            [sys.executable, "-m", "agentchaos.bench", "--seeds", "2", "--data-dir", str(data_dir)],
+            # macOS can hide the editable install's .pth from a child process.
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+    def outcomes(db: Path) -> dict[str, list[tuple[str, int, str | None]]]:
+        store = ResultsStore(db)
+        try:
+            return {
+                b["batch_id"]: sorted(
+                    (r["scenario"], r["seed"], r["classification"])
+                    for r in store.list_runs(b["batch_id"])
+                )
+                for b in store.list_batches()
+            }
+        finally:
+            store.close()
+
+    solo = bench(tmp_path / "solo")
+    assert solo.wait(timeout=300) == 0, solo.stdout.read() if solo.stdout else ""
+    (expected,) = outcomes(tmp_path / "solo" / "results" / "results.db").values()
+
+    shared = tmp_path / "shared"
+    procs = [bench(shared) for _ in range(3)]
+    logs = [p.communicate(timeout=300)[0] for p in procs]
+    assert [p.returncode for p in procs] == [0, 0, 0], logs
+    found = outcomes(shared / "results" / "results.db")
+    assert len(found) == 3
+    assert all(runs == expected for runs in found.values())
+    # Each process worked in its own folder, removed when it ended.
+    assert not any((shared / "work").iterdir())
+
+
+def test_schema_creation_keeps_checking_while_other_processes_race_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lose the race on every one of the schema's objects in turn; still open."""
+    from sqlalchemy.exc import OperationalError
+
+    from agentchaos.results import store as store_module
+
+    real = store_module.metadata.create_all
+    losses = {"left": 12}
+
+    def racing(bind: object, **kwargs: object) -> None:
+        if losses["left"]:
+            losses["left"] -= 1
+            message = (
+                "database is locked" if losses["left"] in (3, 7) else "table runs already exists"
+            )
+            raise OperationalError("CREATE TABLE", {}, Exception(message))
+        real(bind, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(store_module.metadata, "create_all", racing)
+    ResultsStore(tmp_path / "results.db").close()
+    assert losses["left"] == 0
+
+
+def test_a_work_folder_left_by_a_killed_process_is_removed_on_the_next_start(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+
+    from agentchaos.workdirs import work_dirs, work_host
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    host = work_host()
+    left = tmp_path / "work" / f"live-{host}-{dead.pid}-abcd1234"
+    (left / "services").mkdir(parents=True)
+    alive = tmp_path / "work" / f"bench-{host}-{os.getppid()}-efgh5678"  # a running process
+    alive.mkdir()
+    # Another container or machine on a shared data dir: its pids are not ours to check.
+    elsewhere = tmp_path / "work" / f"bench-otherhost-{dead.pid}-ijkl9012"
+    elsewhere.mkdir()
+    huge = tmp_path / "work" / f"live-{host}-99999999999999999999-x"  # os.kill overflows
+    huge.mkdir()
+    other = tmp_path / "work" / "notes"  # not a work folder: left alone
+    other.mkdir()
+    with work_dirs(tmp_path, "bench") as work:
+        assert not left.exists()
+        assert alive.exists() and elsewhere.exists() and huge.exists() and other.exists()
+        assert work.services.parent.name.startswith(f"bench-{host}-{os.getpid()}-")
+    assert not work.services.parent.exists()
+
+
+def test_a_lock_that_is_never_released_fails_fast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only "already exists" means progress; a held lock is retried twice, not ~110 times."""
+    from sqlalchemy.exc import OperationalError
+
+    from agentchaos.results import store as store_module
+
+    calls = {"n": 0}
+
+    def locked(bind: object, **kwargs: object) -> None:
+        calls["n"] += 1
+        raise OperationalError("CREATE TABLE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(store_module.metadata, "create_all", locked)
+    with pytest.raises(OperationalError, match="locked"):
+        ResultsStore(tmp_path / "results.db")
+    assert calls["n"] == 3

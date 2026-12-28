@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 from collections import Counter
+from contextlib import ExitStack
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from agentchaos.proxy import Recorder
 from agentchaos.results.store import ResultsStore
 from agentchaos.results.verdicts import verdict
 from agentchaos.services.cluster import ServiceCluster
+from agentchaos.workdirs import work_dirs
 
 SMOKE_CONTROLS: tuple[tuple[str, ...], ...] = ((), ALL_CONTROLS)
 
@@ -122,11 +124,16 @@ async def smoke(
             )
             return 2
         store = ResultsStore(settings.results_db_path)
-        cluster = ServiceCluster(settings.services_dir, seed=settings.default_seed)
-        engine = Engine(cluster, store, data_dir / "control")
-        batch_id = store.reserve_batch_id("live")
+        # Closed in reverse: engine, cluster, then the work folder is removed.
+        cleanup = ExitStack()
         tally: dict[tuple[str, str, str], Counter[str]] = {}
         try:
+            work = cleanup.enter_context(work_dirs(data_dir, "live"))
+            cluster = ServiceCluster(work.services, seed=settings.default_seed)
+            cleanup.callback(cluster.close)
+            engine = Engine(cluster, store, work.control)
+            cleanup.callback(engine.close)
+            batch_id = store.reserve_batch_id("live")
             # One loop, so that running out of providers ends the whole batch.
             for fault_type, controls, k in product(LIVE_FAULT_TYPES, SMOKE_CONTROLS, range(runs)):
                 label = controls_label(controls)
@@ -155,8 +162,7 @@ async def smoke(
                 tally.setdefault((model, fault_type, label), Counter())[outcome] += 1
                 print(f"  {summary.run_id} {model} {fault_type} [{label}] -> {outcome}")
         finally:
-            engine.close()
-            cluster.close()
+            cleanup.close()
             store.close()
     print(f"\nbatch {batch_id}; results are per model and never combined across models")
     for (model, fault_type, label), counts in tally.items():
@@ -179,15 +185,16 @@ def judged_outcome(store: ResultsStore, summary: RunSummary) -> str:
 
 async def replay(settings: Settings, trace_file: Path, controls: tuple[str, ...]) -> int:
     store = ResultsStore(settings.results_db_path)
-    cluster = ServiceCluster(settings.services_dir, seed=settings.default_seed)
-    engine = Engine(cluster, store, settings.data_dir / "control")
-    try:
-        summary = await replay_trace(engine, json.loads(trace_file.read_text()), controls)
-        outcome = judged_outcome(store, summary)
-    finally:
-        engine.close()
-        cluster.close()
-        store.close()
+    with work_dirs(settings.data_dir, "replay") as work:
+        cluster = ServiceCluster(work.services, seed=settings.default_seed)
+        engine = Engine(cluster, store, work.control)
+        try:
+            summary = await replay_trace(engine, json.loads(trace_file.read_text()), controls)
+            outcome = judged_outcome(store, summary)
+        finally:
+            engine.close()
+            cluster.close()
+            store.close()
     print(f"{summary.run_id} replay [{controls_label(controls)}] -> {outcome}")
     print(summary.explanation)
     return 0

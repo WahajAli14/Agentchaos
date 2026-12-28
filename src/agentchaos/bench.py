@@ -16,6 +16,7 @@ from agentchaos.faults import FAULT_TYPES
 from agentchaos.metrics import benchmark_matrix, controls_delta, controls_label, format_matrix
 from agentchaos.results.store import ResultsStore
 from agentchaos.services.cluster import ServiceCluster
+from agentchaos.workdirs import work_dirs
 
 ALL_CONTROLS = ("idempotency", "saga", "verify_after_write")
 # none / each individually / all, plus keys-without-server-support as evidence
@@ -57,13 +58,14 @@ async def run_matrix(engine: Engine, seeds: int, start_seed: int) -> str:
 
 async def run_benchmark(data_dir: Path, seeds: int, start_seed: int) -> tuple[str, ResultsStore]:
     store = ResultsStore(data_dir / "results" / "results.db")
-    cluster = ServiceCluster(data_dir / "services", seed=start_seed)
-    engine = Engine(cluster, store, data_dir / "control")
-    try:
-        batch_id = await run_matrix(engine, seeds, start_seed)
-    finally:
-        engine.close()
-        cluster.close()
+    with work_dirs(data_dir, "bench") as work:
+        cluster = ServiceCluster(work.services, seed=start_seed)
+        engine = Engine(cluster, store, work.control)
+        try:
+            batch_id = await run_matrix(engine, seeds, start_seed)
+        finally:
+            engine.close()
+            cluster.close()
     return batch_id, store
 
 

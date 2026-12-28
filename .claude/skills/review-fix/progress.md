@@ -33,7 +33,7 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 ## Known, left alone
 
 
-- Two processes on one data dir (e.g. `make bench` while `make api` runs a benchmark) also share the mock services' databases: one can crash creating a services table, or reset the other's services mid-run. Found while live-testing D69; batch ids are now safe, but concurrent runs need separate services dirs. Not fixed: it changes how the services are laid out on disk.
+- [x] Concurrent CLI batches on one data dir (D71): each process now has a private work folder for the mock services and dedupe store, and a new results database is created race-safely. (The earlier note here wrongly named `make api`; the API always had its own `api-services`.) Review: 3 rounds; the round-3 fixes (host-scoped cleanup, bounded lock retries, safe liveness check) were not reviewed again (3-round cap).
 
 ## Owner decisions (2026-12-28)
 

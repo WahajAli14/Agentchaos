@@ -26,7 +26,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from agentchaos.invariants.base import CheckReport
 from agentchaos.results.states import (
@@ -175,8 +175,26 @@ class ResultsStore:
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
-        self.engine = create_engine(f"sqlite:///{db_path}")
-        metadata.create_all(self.engine)
+        # Several processes may write at once (D69, D71): wait for the lock.
+        self.engine = create_engine(f"sqlite:///{db_path}", connect_args={"timeout": 30})
+        # Another process may create the same new database at the same moment:
+        # create_all checks, then creates, so it can lose that race on any of
+        # its objects. Each "already exists" means another process created one
+        # more, so check again, up to the number of schema objects; a held lock
+        # (already waited for, 30 s) is retried twice at most.
+        objects = len(metadata.sorted_tables) + sum(len(t.indexes) for t in metadata.sorted_tables)
+        exists_left, locked_left = 10 * objects, 2
+        while True:
+            try:
+                metadata.create_all(self.engine)
+                break
+            except OperationalError as error:
+                if "already exists" in str(error) and exists_left:
+                    exists_left -= 1
+                elif "database is locked" in str(error) and locked_left:
+                    locked_left -= 1
+                else:
+                    raise
         with self.engine.begin() as conn:
             for table in metadata.sorted_tables:
                 for action in ("UPDATE", "DELETE"):
