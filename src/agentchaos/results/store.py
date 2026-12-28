@@ -281,10 +281,26 @@ class ResultsStore:
             checks = self.invariant_results(run_id)
             if not checks:
                 raise InvalidOutcome("cannot classify a run with no stored invariant results")
-            if classification is Classification.VERIFIED_RECOVERY and not all(
-                c["passed"] for c in checks
-            ):
-                raise InvalidOutcome("verified_recovery is not allowed with invariant violations")
+            violated = not all(c["passed"] for c in checks)
+            duplicates = (metrics or RunMetrics()).duplicate_committed_operations
+            if classification is Classification.VERIFIED_RECOVERY:
+                if violated:
+                    raise InvalidOutcome(
+                        "verified_recovery is not allowed with invariant violations"
+                    )
+                if goal_achieved is False:
+                    raise InvalidOutcome(
+                        "verified_recovery is not allowed: order was not confirmed"
+                    )
+                if duplicates:
+                    raise InvalidOutcome(
+                        f"verified_recovery is not allowed: {duplicates} duplicate "
+                        "operation(s) committed"
+                    )
+            elif classification is Classification.UNDETECTED_VIOLATION and not violated:
+                raise InvalidOutcome("undetected_violation needs a stored invariant violation")
+            elif classification is Classification.PARTIAL_RECOVERY and violated:
+                raise InvalidOutcome("partial_recovery is not allowed with invariant violations")
         else:
             raise InvalidOutcome(
                 f"run is {state}; only resolved or indeterminate runs get outcomes"

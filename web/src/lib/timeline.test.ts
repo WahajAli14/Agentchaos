@@ -39,4 +39,14 @@ describe("describe", () => {
     expect(describeEvent(events[3]).detail).toContain("inv_1 order_id=ord_1 status=issued");
     expect(describeEvent(ev(9, "agent", "something_new", 0, { a: 1 })).title).toBe("something_new");
   });
+
+  it("explains the error and conflict events in words, not raw JSON", () => {
+    const crashed = describeEvent(ev(10, "agent", "agent_crashed", 0, { error: "KeyError: 'id'" }));
+    expect(crashed).toEqual({ title: "Agent crashed (harness error)", detail: "KeyError: 'id'" });
+    const malformed = describeEvent(ev(11, "agent", "model_output_error", 0, { turn: 3, error: "tool_use_failed" }));
+    expect(malformed).toEqual({ title: "LLM turn 3: model output rejected", detail: "tool_use_failed" });
+    const conflict = describeEvent(ev(12, "agent", "control_dedupe_conflict", 0, { step: "notify_customer", key: "k1" }));
+    expect(conflict.title).toBe("Control refuses notify_customer: key reused for a different request");
+    expect(conflict.detail).toBe("key k1 · answered 422, nothing sent");
+  });
 });
