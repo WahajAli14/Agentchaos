@@ -26,7 +26,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 });
 
     await page.goto("/benchmark?batch=batch_000001");
-    await expect(page.getByTestId("batch-summary")).toContainText("360");
+    await expect(page.getByTestId("batch-summary")).toContainText("480");
     await page.waitForSelector(".recharts-bar-rectangle");
     await page.setViewportSize({ width: 1600, height: 1750 });
     await page.screenshot({ path: `${SHOTS}/benchmark-${theme}.png` });
@@ -39,7 +39,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.screenshot({ path: `${SHOTS}/scenarios-${theme}.png` });
 
     await page.goto("/runs?batch=batch_000001");
-    await expect(page.locator("#row-run_000360")).toBeVisible();
+    await expect(page.locator("#row-run_000480")).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/runs-${theme}.png` });
 
     await page.goto("/invariants/reserved_stock_matches_confirmed_orders?batch=batch_000001");
@@ -93,13 +93,29 @@ test("run a scenario from the UI, read its timeline, then the benchmark updates"
   await expect(summary).toContainText("batch_000001");
   await page.getByLabel("Seeds per cell").fill("2");
   await page.getByRole("button", { name: "Run matrix" }).click();
-  await expect(summary).toContainText("36 runs", { timeout: 60_000 });
+  await expect(summary).toContainText("48 runs", { timeout: 60_000 });
   await expect(summary).not.toContainText("batch_000001");
 
   // Each matrix cell links to the runs behind it.
   await page.locator("tbody td a").first().click();
   await expect(page).toHaveURL(/\/runs\?batch=.*fault=timeout_after_commit.*controls=none/);
   await expect(page.locator("tbody tr")).toHaveCount(2);
+});
+
+test("stale_read: verify-after-write is told the write did not happen (D70)", async ({ page }) => {
+  await page.goto("/benchmark?batch=batch_000001");
+  await expect(page.getByRole("columnheader", { name: "stale_read" })).toBeVisible();
+
+  await page.goto("/scenarios/stale_read");
+  await expect(page.getByText(/state from before the write/).first()).toBeVisible();
+  await page.getByLabel("Step the fault hits").selectOption("create_invoice");
+  await page.getByLabel(/verify_after_write/).check();
+  await page.getByRole("button", { name: /Run scenario/ }).click();
+  const detail = page.getByTestId("run-detail");
+  await expect(detail.locator('[data-outcome="undetected_violation"]')).toBeVisible();
+  await expect(detail.getByText("Fault: stale_read, response lost")).toBeVisible();
+  await expect(detail.getByText("Fault: stale_read, stale check")).toBeVisible();
+  await expect(detail.getByText(/check of create_invoice showed the state before the write: 1 row hidden/)).toBeVisible();
 });
 
 test("the Runs count never claims 0 runs while loading or after an error", async ({ page }) => {
@@ -120,14 +136,14 @@ test("the Runs count never claims 0 runs while loading or after an error", async
   // A failed background refetch keeps the cached rows on screen; the count
   // must describe those rows, not claim nothing loaded.
   await page.goto("/runs?batch=batch_000001");
-  await expect(count).toHaveText("360 runs");
+  await expect(count).toHaveText("480 runs");
   await page.route("**/api/runs*", (route) => route.fulfill({ status: 500, json: { detail: "gone" } }));
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Settings");
   await page.goBack();
   await expect(page.getByRole("alert")).toContainText("HTTP 500");
-  await expect(page.locator("tbody tr")).toHaveCount(360);
-  await expect(count).toHaveText("360 runs");
+  await expect(page.locator("tbody tr")).toHaveCount(480);
+  await expect(count).toHaveText("480 runs");
 });
 
 test("empty and failed-action states say what is true", async ({ page }) => {
@@ -240,7 +256,8 @@ test("a stored run judged again by a newer invariant shows both verdicts and why
     stored_classification: "verified_recovery",
     rejudged: true,
   });
-  await page.route("**/api/runs", async (route) => {
+  // With or without a batch filter (?batch_id=...).
+  await page.route(/\/api\/runs(\?[^/]*)?$/, async (route) => {
     const response = await route.fetch();
     const runs = (await response.json()) as Record<string, unknown>[];
     await route.fulfill({ response, json: runs.map((r) => (r.run_id === "run_000001" ? patch(r) : r)) });
@@ -277,7 +294,9 @@ test("a stored run judged again by a newer invariant shows both verdicts and why
     });
     await route.fulfill({ response, json: detail });
   });
-  await page.goto("/runs/run_000001");
+  // Within its batch: the unfiltered list shows the newest 500 runs, and the
+  // other tests add runs after the 480-run benchmark.
+  await page.goto("/runs/run_000001?batch=batch_000001");
   const row = page.getByRole("row").filter({ hasText: "run_000001" });
   await expect(row.locator('[data-outcome="undetected_violation"]')).toBeVisible();
   // The Outcome column has room for a marker only; the footer explains it.

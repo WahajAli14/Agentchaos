@@ -4,6 +4,7 @@ Also records the three timeline lanes' raw material: what was delivered, what
 the agent was told, and what actually changed in the service databases.
 """
 
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -53,6 +54,14 @@ class GroundTruthTracker:
                     rows[(service, table, str(row[key]))] = row
         return rows
 
+    def read(self) -> dict[tuple[str, str, str], dict[str, Any]]:
+        """The state of the service databases right now, without recording it."""
+        return self._read()
+
+    def rows(self) -> dict[tuple[str, str, str], dict[str, Any]]:
+        """The state as of the last sync."""
+        return dict(self._last)
+
     def sync(self) -> int:
         current = self._read()
         changes = 0
@@ -86,6 +95,85 @@ class GroundTruthTracker:
         return changes
 
 
+@dataclass
+class WriteDiff:
+    """What one write changed, per (table, id): rows it inserted, fields it changed."""
+
+    service: str
+    inserted: set[tuple[str, str]] = field(default_factory=set)
+    before: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+
+    @classmethod
+    def between(
+        cls,
+        service: str,
+        old: dict[tuple[str, str, str], dict[str, Any]],
+        new: dict[tuple[str, str, str], dict[str, Any]],
+    ) -> "WriteDiff":
+        diff = cls(service)
+        for (svc, table, row_id), row in new.items():
+            if svc != service:
+                continue
+            previous = old.get((svc, table, row_id))
+            if previous is None:
+                diff.inserted.add((table, row_id))
+            elif previous != row:
+                diff.before[(table, row_id)] = {
+                    k: previous[k] for k in row if previous.get(k) != row[k]
+                }
+        return diff
+
+    def add(self, other: "WriteDiff") -> None:
+        """Add a later part of the same write (its deferred commit)."""
+        for ident in other.inserted:
+            if ident not in self.before:
+                self.inserted.add(ident)
+        for ident, fields in other.before.items():
+            if ident in self.inserted:
+                continue
+            merged = self.before.setdefault(ident, {})
+            for name, value in fields.items():
+                merged.setdefault(name, value)
+
+    def _match(self, row: dict[str, Any]) -> tuple[str, str] | None:
+        # Match a row by its own table's key only: a reservation also carries a
+        # sku, and must not be taken for the stock row the write updated.
+        tables = DOMAIN_TABLES[self.service]
+        keyed = [t for t in tables if t[1] == "id"] if "id" in row else list(tables)
+        for table, key in keyed:
+            if key in row:
+                ident = (table, str(row[key]))
+                if ident in self.inserted or ident in self.before:
+                    return ident
+        return None
+
+    def stale(self, response: "ProxyResponse") -> tuple["ProxyResponse", int, int]:
+        """The response as it was before the write: (response, rows hidden, rows reverted)."""
+        hidden = reverted = 0
+
+        def revert(row: dict[str, Any]) -> dict[str, Any] | None:
+            nonlocal hidden, reverted
+            ident = self._match(row) if isinstance(row, dict) else None
+            if ident is None:
+                return row
+            if ident in self.inserted:
+                hidden += 1
+                return None
+            reverted += 1
+            return {**row, **{k: v for k, v in self.before[ident].items() if k in row}}
+
+        body = response.body
+        if isinstance(body, list):
+            rows = [r for r in (revert(row) for row in body) if r is not None]
+            return ProxyResponse(response.status_code, rows), hidden, reverted
+        if isinstance(body, dict):
+            row = revert(body)
+            if row is None:
+                return ProxyResponse(404, {"error": "not_found"}), hidden, reverted
+            return ProxyResponse(response.status_code, row), hidden, reverted
+        return response, hidden, reverted
+
+
 class FaultProxy:
     def __init__(
         self,
@@ -110,14 +198,22 @@ class FaultProxy:
         # D68: an after-accept fault fires once, on the first accepted call.
         self.fired = False
         self.rejected_target_calls = 0
+        # D70: the write a stale_read fault will hide from the next check of its step.
+        self.stale_write: WriteDiff | None = None
 
     def advance(self, ms: int) -> None:
         """Move logical time, letting deferred commits fire, and record what changed."""
         self._cluster.runtime.scheduler.advance(ms)
         self._tracker.sync()
 
-    async def _deliver(self, request: ProxyRequest) -> ProxyResponse:
+    async def _deliver(
+        self,
+        request: ProxyRequest,
+        before: list[dict[tuple[str, str, str], dict[str, Any]]] | None = None,
+    ) -> ProxyResponse:
         self.advance(self._latency_ms)
+        if before is not None:
+            before.append(self._tracker.rows())
         req = request.request
         response = await self._client.request(
             req.method,
@@ -173,25 +269,44 @@ class FaultProxy:
         decision = self._policy.decide(request) if self._policy else None
         action = decision.action if decision else "pass"
 
-        if decision is not None and action == "fail_before_commit":
+        if (
+            self.stale_write is not None
+            and request.purpose == "verify"
+            and self._policy is not None
+            and request.step == self._policy.target_step
+        ):
+            result = await self._stale_check(request, self.stale_write)
+            self.stale_write = None
+        elif decision is not None and action == "fail_before_commit":
             self._inject(decision, request)
             self.advance(self._latency_ms)
             result = ProxyResponse(503, {"error": "service_unavailable"})
         else:
-            actual = await self._deliver(request)
+            after_accept = (
+                decision is not None and action in AFTER_ACCEPT_ACTIONS and not self.fired
+            )
+            before: list[dict[tuple[str, str, str], dict[str, Any]]] = []
+            scheduled = {e.seq for e in self._cluster.runtime.scheduler.pending()}
+            actual = await self._deliver(request, before if action == "stale_read" else None)
             result = actual
-            if decision is not None and action in AFTER_ACCEPT_ACTIONS and not self.fired:
+            if decision is not None and after_accept:
                 accepted = actual.status_code is not None and 200 <= actual.status_code < 300
                 if not accepted:
                     # Unchanged: the agent sees the service's own rejection.
                     self.rejected_target_calls += 1
                 else:
                     self.fired = True
-                    extra = (
+                    extra: dict[str, Any] = (
                         {"rejected_before": self.rejected_target_calls}
                         if self.rejected_target_calls
                         else {}
                     )
+                    if action == "stale_read":
+                        extra["stage"] = "write"
+                        self.stale_write = WriteDiff.between(
+                            request.request.service, before[0], self._tracker.rows()
+                        )
+                        self._follow_deferred_commits(scheduled, self.stale_write)
                     self._inject(decision, request, **extra)
                     if action == "duplicate_delivery":
                         await self._deliver(request)
@@ -209,6 +324,47 @@ class FaultProxy:
             timed_out=result.timed_out,
         )
         return result
+
+    def _follow_deferred_commits(self, scheduled: set[int], write: WriteDiff) -> None:
+        """A write answered 202 commits later: add what that commit changes to the write.
+
+        Only the commit this write scheduled is followed, so a later retry's rows
+        are never taken for the write's.
+        """
+        for event in self._cluster.runtime.scheduler.pending():
+            if event.seq in scheduled:
+                continue
+            commit = event.callback
+
+            def followed(commit: Any = commit) -> None:
+                old = self._tracker.read()
+                commit()
+                write.add(WriteDiff.between(write.service, old, self._tracker.read()))
+
+            event.callback = followed
+
+    async def _stale_check(self, request: ProxyRequest, write: WriteDiff) -> ProxyResponse:
+        """Deliver the check for real, then answer with the state from before the write."""
+        actual = await self._deliver(request)
+        if not actual.ok:
+            return actual
+        stale, hidden, reverted = write.stale(actual)
+        explanation = (
+            f"The check of {request.step} was answered with the state from before the "
+            f"write: {hidden} row(s) hidden, {reverted} reverted."
+            if hidden or reverted
+            else f"The check of {request.step} showed nothing of the write to hide, so it "
+            "was passed through unchanged."
+        )
+        self._inject(
+            FaultDecision("stale_read", "stale_read", explanation),
+            request,
+            stage="stale_check",
+            hidden=hidden,
+            reverted=reverted,
+            changed_nothing=not (hidden or reverted),
+        )
+        return stale
 
     def finish(self) -> None:
         """Record an after-accept fault that never found an accepted call (D68)."""

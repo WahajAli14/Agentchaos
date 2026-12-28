@@ -232,13 +232,13 @@ async def test_api_runs_a_scenario_and_the_matrix(engine: Engine) -> None:
         batch = (await client.post("/api/benchmark", json={"seeds": 1})).json()["batch_id"]
         bench = (await client.get("/api/benchmark")).json()
         assert bench["batch_id"] == batch  # latest matrix batch, not the ad hoc runs
-        assert len(bench["cells"]) == 18 and len(bench["deltas"]) == 3
+        assert len(bench["cells"]) == 24 and len(bench["deltas"]) == 4
         cell = bench["cells"][0]
         assert cell["violations_per_run_mean"] is not None
         assert cell["violations_per_run_variance"] is not None
         listed = (await client.get("/api/batches")).json()
         assert {b["batch_id"] for b in listed} == {"adhoc", batch}
-        assert next(b for b in listed if b["batch_id"] == batch)["runs"] == 18
+        assert next(b for b in listed if b["batch_id"] == batch)["runs"] == 24
 
 
 def test_variance_is_population_variance() -> None:
@@ -284,7 +284,7 @@ async def test_invariants_providers_and_settings_endpoints(engine: Engine) -> No
         by_name = {i["invariant"]: i for i in inv["invariants"]}
         assert len(by_name) == 8 and inv["batch_id"].startswith("batch_")
         single = by_name["single_invoice_per_confirmed_order"]
-        assert single["description"] and single["runs_checked"] == 18
+        assert single["description"] and single["runs_checked"] == 24
         assert single["violations"] == sum(c["violations"] for c in single["by_cell"])
         assert all(e["run_id"].startswith("run_") for e in single["examples"])
 

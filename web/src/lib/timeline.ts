@@ -55,8 +55,18 @@ export function describe(event: TimelineEvent): Described {
     case "escalation":
       return { title: "Control escalates to a person", detail: `${p.message} Still live: ${json(p.leftover)}` };
     case "fault_injected":
+      if (p.stage === "stale_check" && p.changed_nothing) {
+        return { title: `Fault: ${p.fault_type}, stale check`, detail: `check of ${p.step} had nothing of the write to hide; passed through unchanged` };
+      }
+      if (p.stage === "stale_check") {
+        const hidden = Number(p.hidden ?? 0);
+        return {
+          title: `Fault: ${p.fault_type}, stale check`,
+          detail: `check of ${p.step} showed the state before the write: ${hidden} row${hidden === 1 ? "" : "s"} hidden, ${p.reverted ?? 0} reverted`,
+        };
+      }
       return {
-        title: `Fault: ${p.fault_type}`,
+        title: p.stage === "write" ? `Fault: ${p.fault_type}, response lost` : `Fault: ${p.fault_type}`,
         detail: `${p.step}, attempt ${p.attempt}${
           p.rejected_before ? `, after ${p.rejected_before} rejected call${p.rejected_before === 1 ? "" : "s"}` : ""
         }`,

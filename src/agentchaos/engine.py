@@ -27,7 +27,12 @@ from agentchaos.controls import (
     SagaControl,
     VerifyAfterWriteControl,
 )
-from agentchaos.faults import ELIGIBLE_STEPS, FAULT_TYPES, make_policy
+from agentchaos.faults import (
+    DETERMINISTIC_ONLY_FAULTS,
+    ELIGIBLE_STEPS,
+    FAULT_TYPES,
+    make_policy,
+)
 from agentchaos.interfaces import (
     CallNext,
     ProxyRequest,
@@ -84,6 +89,8 @@ class RunConfig:
             raise ValueError("choose one of idempotency / idempotency_client_only")
         if self.fault_type is not None and self.fault_type not in FAULT_TYPES:
             raise ValueError(f"unknown fault type: {self.fault_type}")
+        if self.fault_type in DETERMINISTIC_ONLY_FAULTS and self.mode != "deterministic":
+            raise ValueError(f"{self.fault_type} runs in deterministic mode only (D70)")
         # A step the fault cannot hit would store a faulted run where nothing fired.
         if self.target_step is not None:
             if self.fault_type is None:

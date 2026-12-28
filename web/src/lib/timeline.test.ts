@@ -76,4 +76,15 @@ describe("describe", () => {
     expect(unfired.title).toBe("Fault never fired: duplicate_delivery");
     expect(unfired.detail).toBe("no call to create_order was accepted (2 rejected)");
   });
+
+  it("names the two stages of a stale_read fault (D70)", () => {
+    const write = describeEvent(ev(9, "proxy", "fault_injected", 0, { fault_type: "stale_read", step: "create_invoice", attempt: 1, stage: "write" }));
+    expect(write.title).toBe("Fault: stale_read, response lost");
+    expect(write.detail).toBe("create_invoice, attempt 1");
+    const check = describeEvent(ev(9, "proxy", "fault_injected", 0, { fault_type: "stale_read", step: "create_invoice", attempt: 1, stage: "stale_check", hidden: 1, reverted: 0 }));
+    expect(check.title).toBe("Fault: stale_read, stale check");
+    expect(check.detail).toBe("check of create_invoice showed the state before the write: 1 row hidden, 0 reverted");
+    const empty = describeEvent(ev(9, "proxy", "fault_injected", 0, { fault_type: "stale_read", step: "create_invoice", attempt: 1, stage: "stale_check", hidden: 0, reverted: 0, changed_nothing: true }));
+    expect(empty.detail).toBe("check of create_invoice had nothing of the write to hide; passed through unchanged");
+  });
 });

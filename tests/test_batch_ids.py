@@ -103,7 +103,7 @@ async def test_two_benchmarks_started_together_store_two_batches(tmp_path: Path)
         first, second = await asyncio.gather(*(run_matrix(engine, 1, 42) for engine, _ in engines))
         assert first != second
         store = engines[0][0].store
-        assert {b["batch_id"]: b["runs"] for b in store.list_batches()} == {first: 18, second: 18}
+        assert {b["batch_id"]: b["runs"] for b in store.list_batches()} == {first: 24, second: 24}
     finally:
         for engine, cluster in engines:
             engine.close()

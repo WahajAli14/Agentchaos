@@ -48,6 +48,8 @@ FAULT_DESCRIPTIONS = {
     "one normal response. Rejected calls pass through; the fault fires once.",
     "partial_commit": "Earlier steps commit, then the next step's service is unavailable for "
     "every attempt.",
+    "stale_read": "The first call the service accepts commits, and its response is lost. The next "
+    "check of that step returns the state from before the write. Deterministic mode only.",
 }
 CONTROL_DESCRIPTIONS = {
     "idempotency": "Per-operation idempotency key, honoured by the services.",

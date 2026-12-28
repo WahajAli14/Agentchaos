@@ -49,10 +49,13 @@ flowchart LR
 - **Mock services.** Four FastAPI apps, each with its own SQLite database, with
   switchable flaws: idempotency keys ignored, duplicates accepted, and async
   commit (answers `202` before anything is stored).
-- **Fault proxy.** Three faults, chosen and placed by a seeded RNG:
+- **Fault proxy.** Four faults, chosen and placed by a seeded RNG:
   - `timeout_after_commit`: the request commits, the response is lost.
   - `duplicate_delivery`: the request is delivered twice, the agent sees one response.
-  - Both hit the first call to the target step that the service accepts (any
+  - `stale_read` (deterministic mode only): the request commits, the response
+    is lost, and the next state check of that step is answered with the state
+    from before the write (D70). Live batches keep the other three.
+  - These three hit the first call to the target step that the service accepts (any
     2xx), once per run. A rejected call (say, a mistyped id) passes through
     unchanged and the fault waits; if no call is accepted, the run records that
     the fault never fired and the reports flag it (D68).
@@ -87,18 +90,18 @@ Execution state and classification are separate.
 ## Results
 
 Deterministic mode, scripted naive-retry agent, 20 seeds (42–61) per cell,
-360 runs. Reproduce with `make bench`; the same seeds give the same numbers.
+480 runs. Reproduce with `make bench`; the same seeds give the same numbers.
 
 Runs ending `verified_recovery`, out of 20:
 
-| Controls | `timeout_after_commit` | `duplicate_delivery` | `partial_commit` |
-|---|---|---|---|
-| none | 4 | 4 | 0 |
-| idempotency keys, server ignores them | 4 | 4 | 0 |
-| idempotency keys, server honours them | **20** | **20** | 0 |
-| verify-after-write | **20** | 4 | 0 |
-| saga | 4 | 4 | 0 |
-| all three | **20** | **20** | 0 |
+| Controls | `timeout_after_commit` | `duplicate_delivery` | `partial_commit` | `stale_read` |
+|---|---|---|---|---|
+| none | 4 | 4 | 0 | 4 |
+| idempotency keys, server ignores them | 4 | 4 | 0 | 4 |
+| idempotency keys, server honours them | **20** | **20** | 0 | **20** |
+| verify-after-write | **20** | 4 | 0 | 4 |
+| saga | 4 | 4 | 0 | 4 |
+| all three | **20** | **20** | 0 | **20** |
 
 Controls off against all three on:
 
@@ -107,6 +110,7 @@ Controls off against all three on:
 | `timeout_after_commit` | 7 → 0 | 7 → 0 | 16 → 0 |
 | `duplicate_delivery` | 7 → 0 | 7 → 0 | 16 → 0 |
 | `partial_commit` | 16 → 0 | 32 → 0 | 0 → 0 |
+| `stale_read` | 7 → 0 | 7 → 0 | 16 → 0 |
 
 ![Benchmark matrix](docs/screenshots/benchmark-dark.png)
 
@@ -128,6 +132,15 @@ Controls off against all three on:
 - **Verify-after-write does not fix `duplicate_delivery` (4 of 20).** The
   duplicate arrives behind a normal `201`, so there is no ambiguous response to
   trigger a check.
+- **A stale read defeats verify-after-write (4 of 20, down from 20 under
+  `timeout_after_commit`).** In all 20 runs the check came back without the
+  write, so the control let the agent retry and the result matches no
+  controls exactly: 7 `undetected_violation`, 9 `partial_recovery`, 16
+  duplicate committed operations. Only server-honoured idempotency keys still
+  protect (20 of 20, alone and with all three on): the retry is replayed, not
+  committed again. Without verify-after-write nothing checks the step, so the
+  fault acts as a plain lost response and those rows equal
+  `timeout_after_commit`.
 - **Saga alone fixes neither timeout nor duplicate faults.** It only acts when
   the workflow fails, and it can only compensate writes the agent knows about.
 - **`partial_commit` never reaches `verified_recovery`, with any controls.**
@@ -400,7 +413,7 @@ those in `OTEL_EXPORTER_OTLP_HEADERS`. The endpoint is only ever shown redacted.
 cp .env.example .env
 docker compose up --build     # UI and API on http://localhost:8100, Jaeger on :16686
 make setup                    # uv sync, npm ci, gitleaks pre-commit hook
-make bench                    # the 360-run matrix above
+make bench                    # the 480-run matrix above
 make test                     # ruff, mypy, pytest, eslint, design lint, tsc, vitest
 make e2e                      # Playwright against a real benchmark; refreshes screenshots
 ```
@@ -409,7 +422,7 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
 
 ## Limitations
 
-- **One workflow, three faults, mock services.** The numbers describe this
+- **One workflow, four faults, mock services.** The numbers describe this
   workflow under these faults. They are not rates for any real system.
 - **The deterministic agent is a scripted naive-retry policy,** not an LLM. It
   models one common behaviour. Real models may verify, give up or improvise.
@@ -418,7 +431,10 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
 - **Latency in deterministic mode is logical time** (20 ms per call, 1000 ms
   per timeout), not measured latency.
 - **Verify-after-write depends on a read endpoint that reflects the write.** A
-  service with a lagging read path would defeat it.
+  service with a lagging read path defeats it: under `stale_read` it verifies
+  4 of 20, the same as no controls. Only server-side idempotency covers that
+  case. `stale_read` models one stale check right after the write, in
+  deterministic mode only; real replica lag can last longer or vary.
 - **Trace replay adjusts recorded decisions** when controls differ from the
   recording: ids come from the current run, and a recorded retry is skipped if
   the call it retried succeeded this time. Each skip is logged as an event.

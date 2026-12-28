@@ -111,7 +111,9 @@ class ProxyResponse:
         return self.timed_out or (self.status_code is not None and self.status_code >= 500)
 
 
-FaultAction = Literal["pass", "timeout_after_commit", "duplicate_delivery", "fail_before_commit"]
+FaultAction = Literal[
+    "pass", "timeout_after_commit", "duplicate_delivery", "fail_before_commit", "stale_read"
+]
 
 
 @dataclass(frozen=True)

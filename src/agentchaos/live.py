@@ -22,7 +22,7 @@ import httpx
 from agentchaos.bench import ALL_CONTROLS, positive_int
 from agentchaos.config import Settings, get_settings
 from agentchaos.engine import Engine, RunConfig, RunSummary
-from agentchaos.faults import FAULT_TYPES
+from agentchaos.faults import LIVE_FAULT_TYPES
 from agentchaos.interfaces import CallNext, WorkflowSpec
 from agentchaos.live_agent import PROVIDER_ERROR, LiveAgent, ReplayAgent
 from agentchaos.llm import LLMProvider
@@ -128,7 +128,7 @@ async def smoke(
         tally: dict[tuple[str, str, str], Counter[str]] = {}
         try:
             # One loop, so that running out of providers ends the whole batch.
-            for fault_type, controls, k in product(FAULT_TYPES, SMOKE_CONTROLS, range(runs)):
+            for fault_type, controls, k in product(LIVE_FAULT_TYPES, SMOKE_CONTROLS, range(runs)):
                 label = controls_label(controls)
                 # One provider per run; a failed provider is skipped next time.
                 provider = await pool.select_or_wait()

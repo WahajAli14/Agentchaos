@@ -1,4 +1,4 @@
-"""The three v1 fault policies.
+"""The fault policies: the three v1 faults, and stale_read (deterministic mode only, D70).
 
 A policy targets one workflow step, chosen by the run's seeded RNG. Faults only
 apply to the agent's own step requests, never to verification reads or
@@ -75,10 +75,36 @@ class PartialCommit:
         return PASS
 
 
-FAULT_TYPES = ("timeout_after_commit", "duplicate_delivery", "partial_commit")
+@dataclass(frozen=True)
+class StaleRead:
+    """A lost response, then a stale check: the next state check of the step
+    shows the state from before the write (D70).
+
+    Placed by the proxy like `TimeoutAfterCommit` (D68); the proxy also rewrites
+    the check. Deterministic mode only.
+    """
+
+    target_step: str
+    name: str = "stale_read"
+
+    def decide(self, request: ProxyRequest) -> FaultDecision:
+        if _targets(request, self.target_step):
+            return FaultDecision(
+                "stale_read",
+                self.name,
+                "The write committed and its response was lost; the next check of this step "
+                "will show the state from before the write.",
+            )
+        return PASS
+
+
+FAULT_TYPES = ("timeout_after_commit", "duplicate_delivery", "partial_commit", "stale_read")
+# Live batches keep the original three, so live results stay comparable (D70).
+LIVE_FAULT_TYPES = ("timeout_after_commit", "duplicate_delivery", "partial_commit")
+DETERMINISTIC_ONLY_FAULTS = frozenset(FAULT_TYPES) - frozenset(LIVE_FAULT_TYPES)
 # Faults that act on a call the service has accepted. The proxy delivers first
 # and applies them to the first 2xx only, once per run (D68).
-AFTER_ACCEPT_ACTIONS = frozenset({"timeout_after_commit", "duplicate_delivery"})
+AFTER_ACCEPT_ACTIONS = frozenset({"timeout_after_commit", "duplicate_delivery", "stale_read"})
 
 # Steps each fault may hit. partial_commit needs at least one earlier committed
 # step, and skips the optional notification (its failure does not fail the workflow).
@@ -98,6 +124,14 @@ ELIGIBLE_STEPS: dict[str, tuple[str, ...]] = {
         "notify_customer",
     ),
     "partial_commit": ("reserve_inventory", "create_invoice", "confirm_order"),
+    # Every step with a state check: the fault is about what that check sees.
+    "stale_read": (
+        "create_order",
+        "reserve_inventory",
+        "create_invoice",
+        "confirm_order",
+        "notify_customer",
+    ),
 }
 
 
@@ -110,4 +144,6 @@ def make_policy(fault_type: str, rng: random.Random, target_step: str | None = N
         return DuplicateDelivery(step)
     if fault_type == "partial_commit":
         return PartialCommit(step)
+    if fault_type == "stale_read":
+        return StaleRead(step)
     raise ValueError(f"unknown fault type: {fault_type}")
