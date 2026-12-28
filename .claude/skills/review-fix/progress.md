@@ -32,9 +32,11 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 
 ## Known, left alone
 
-- Two batches of the same kind started at the same moment could share a batch id. Needs simultaneous starts; not fixed.
+
+- Two processes on one data dir (e.g. `make bench` while `make api` runs a benchmark) also share the mock services' databases: one can crash creating a services table, or reset the other's services mid-run. Found while live-testing D69; batch ids are now safe, but concurrent runs need separate services dirs. Not fixed: it changes how the services are laid out on disk.
 
 ## Owner decisions (2026-12-28)
 
 - [x] Phase 1, D63 option C (D67): added `notification_references_existing_order`; stored runs are judged again at report time by `results/verdicts.py`, never rewritten. Rebuilding all 711 stored runs from their events reproduced all 3,555 stored invariant results; 6 Groq runs change (`run_000367`, `run_000385`, `run_000417`, `run_000570`, `run_000573`, `run_000610`, all `verified_recovery` -> `undetected_violation`; `run_000367` is provider-aborted, so 5 counted). The D60/D62 invariants change none. Benchmark unchanged.
 - [x] Phase 2, fault placement option B (D68): `timeout_after_commit` and `duplicate_delivery` fire on the first accepted (2xx) call to the target step, once per run; rejected calls pass through; `fault_not_fired` is recorded when nothing was accepted. 0 stored runs affected (480 stored timeout/duplicate fault events, all on accepted calls). Benchmark unchanged. The timeline's mismatch panel now looks back to the accepted delivery. Runs whose fault never fired stay counted and are flagged (matrix, live stats, live report, by-step table, findings). Code review ran 3 rounds; the round-3 fixes (findings.py crash on an unfired run, by-step row "fault never fired") have tests but were not reviewed again.
+- [x] Phase 3, batch ids (D69): ids are reserved atomically in an append-only `batches` table, same format, skipping ids stored runs use. Proved with a deterministic two-benchmark race (both got `batch_000001` before) and a four-process reservation test.

@@ -124,7 +124,7 @@ async def smoke(
         store = ResultsStore(settings.results_db_path)
         cluster = ServiceCluster(settings.services_dir, seed=settings.default_seed)
         engine = Engine(cluster, store, data_dir / "control")
-        batch_id = f"live_{store.count_runs() + 1:06d}"
+        batch_id = store.reserve_batch_id("live")
         tally: dict[tuple[str, str, str], Counter[str]] = {}
         try:
             # One loop, so that running out of providers ends the whole batch.

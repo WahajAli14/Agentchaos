@@ -42,7 +42,7 @@ def test_run_round_trip(store: ResultsStore) -> None:
     assert [e["lane"] for e in store.events(run_id)] == ["agent", "proxy"]
 
 
-@pytest.mark.parametrize("table", [t.name for t in metadata.sorted_tables])
+@pytest.mark.parametrize("table", [t.name for t in metadata.sorted_tables] + ["batches"])
 def test_every_table_rejects_update_and_delete(store: ResultsStore, table: str) -> None:
     run_id = new_run(store)
     store.append_event(run_id, lane="agent", kind="call", logical_ms=1, payload={})
@@ -54,9 +54,12 @@ def test_every_table_rejects_update_and_delete(store: ResultsStore, table: str) 
     store.record_outcome(
         run_id, classification=Classification.VERIFIED_RECOVERY, explanation="all invariants hold"
     )
+    store.reserve_batch_id("batch")
     with store.engine.connect() as conn:
         assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() >= 1
-    for statement in (f"DELETE FROM {table}", f"UPDATE {table} SET run_id = 'tampered'"):
+    # A real change to the run a row belongs to (or to the batch id itself).
+    column = "batch_id" if table == "batches" else "run_id"
+    for statement in (f"DELETE FROM {table}", f"UPDATE {table} SET {column} = 'tampered'"):
         with pytest.raises(DBAPIError, match="append-only"), store.engine.begin() as conn:
             conn.execute(text(statement))
     assert store.get_run(run_id) is not None

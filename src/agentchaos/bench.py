@@ -39,7 +39,7 @@ def check_seed_range(start_seed: int, seeds: int) -> None:
 async def run_matrix(engine: Engine, seeds: int, start_seed: int) -> str:
     """Run the full matrix on an existing engine. Returns the new batch id."""
     check_seed_range(start_seed, seeds)
-    batch_id = f"batch_{engine.store.count_runs() + 1:06d}"
+    batch_id = engine.store.reserve_batch_id("batch")
     for fault_type in FAULT_TYPES:
         for controls in CONTROL_CONFIGS:
             for seed in range(start_seed, start_seed + seeds):

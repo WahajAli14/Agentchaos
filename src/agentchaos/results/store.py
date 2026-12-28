@@ -26,6 +26,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy.exc import IntegrityError
 
 from agentchaos.invariants.base import CheckReport
 from agentchaos.results.states import (
@@ -105,6 +106,32 @@ invariant_results = Table(
     Column("checked_at_ms", Integer, nullable=False),
     UniqueConstraint("run_id", "invariant"),
 )
+
+# One row per batch id handed out. The primary key makes a reservation atomic:
+# two processes starting a batch at the same moment cannot both get one id.
+# Kept out of `metadata`: opening the store (every report does) must not change
+# the evidence database's schema. The table is created, race-free, on the first
+# reservation only.
+batch_metadata = MetaData()
+batches = Table(
+    "batches",
+    batch_metadata,
+    Column("batch_id", String, primary_key=True),
+    Column("recorded_at", DateTime, server_default=func.current_timestamp(), nullable=False),
+)
+BATCHES_DDL = (
+    "CREATE TABLE IF NOT EXISTS batches (batch_id VARCHAR NOT NULL PRIMARY KEY, "
+    "recorded_at DATETIME DEFAULT (CURRENT_TIMESTAMP) NOT NULL)",
+    *(
+        f"CREATE TRIGGER IF NOT EXISTS batches_no_{action.lower()} BEFORE {action} ON batches "
+        f"BEGIN SELECT RAISE(ABORT, 'results are append-only: {action} on batches is not "
+        "allowed'); END"
+        for action in ("UPDATE", "DELETE")
+    ),
+)
+
+# Prefixes of batch ids that are reserved; "adhoc" is shared on purpose.
+BATCH_PREFIXES = ("batch", "live")
 
 run_outcomes = Table(
     "run_outcomes",
@@ -301,6 +328,36 @@ class ResultsStore:
                     **asdict(metrics or RunMetrics()),
                 )
             )
+
+    def reserve_batch_id(self, prefix: str) -> str:
+        """Hand out a new batch id, unique across every process using this database.
+
+        Ids keep their format, `<prefix>_<run count + 1>`, so existing ids stay
+        valid. An id that stored runs already use (from before reservations
+        existed) or that another process reserved is skipped.
+        """
+        if prefix not in BATCH_PREFIXES:
+            raise ValueError(f"batch prefix must be one of {BATCH_PREFIXES}, got {prefix!r}")
+        with self.engine.begin() as conn:
+            for statement in BATCHES_DDL:
+                conn.execute(text(statement))
+        number = self.count_runs() + 1
+        for _ in range(10_000):
+            batch_id = f"{prefix}_{number:06d}"
+            number += 1
+            with self.engine.connect() as conn:
+                used = conn.execute(
+                    select(runs.c.run_id).where(runs.c.batch_id == batch_id).limit(1)
+                ).first()
+            if used is not None:
+                continue
+            try:
+                with self.engine.begin() as conn:
+                    conn.execute(insert(batches).values(batch_id=batch_id))
+            except IntegrityError:
+                continue
+            return batch_id
+        raise RuntimeError(f"no free {prefix} batch id after 10000 tries")
 
     # --- reads ----------------------------------------------------------
     def _rows(self, table: Table, run_id: str, order: str) -> list[dict[str, Any]]:
