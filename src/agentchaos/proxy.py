@@ -8,7 +8,8 @@ from typing import Any
 
 import httpx
 
-from agentchaos.interfaces import FaultPolicy, ProxyRequest, ProxyResponse
+from agentchaos.faults import AFTER_ACCEPT_ACTIONS
+from agentchaos.interfaces import FaultDecision, FaultPolicy, ProxyRequest, ProxyResponse
 from agentchaos.results.store import ResultsStore
 from agentchaos.services.cluster import ServiceCluster
 from agentchaos.tracing import get_tracer
@@ -106,6 +107,9 @@ class FaultProxy:
         self._timeout_ms = timeout_ms
         self.calls = 0
         self.injections = 0
+        # D68: an after-accept fault fires once, on the first accepted call.
+        self.fired = False
+        self.rejected_target_calls = 0
 
     def advance(self, ms: int) -> None:
         """Move logical time, letting deferred commits fire, and record what changed."""
@@ -152,33 +156,48 @@ class FaultProxy:
                 span.set_attribute("http.response.status_code", result.status_code)
             return result
 
+    def _inject(self, decision: FaultDecision, request: ProxyRequest, **extra: Any) -> None:
+        self.injections += 1
+        self._recorder.emit(
+            "proxy",
+            "fault_injected",
+            fault_type=decision.fault_type,
+            step=request.step,
+            attempt=request.attempt,
+            explanation=decision.explanation,
+            **extra,
+        )
+
     async def _send(self, request: ProxyRequest) -> ProxyResponse:
         self.calls += 1
         decision = self._policy.decide(request) if self._policy else None
         action = decision.action if decision else "pass"
-        if decision and action != "pass":
-            self.injections += 1
-            self._recorder.emit(
-                "proxy",
-                "fault_injected",
-                fault_type=decision.fault_type,
-                step=request.step,
-                attempt=request.attempt,
-                explanation=decision.explanation,
-            )
 
-        if action == "fail_before_commit":
+        if decision is not None and action == "fail_before_commit":
+            self._inject(decision, request)
             self.advance(self._latency_ms)
             result = ProxyResponse(503, {"error": "service_unavailable"})
         else:
             actual = await self._deliver(request)
-            if action == "duplicate_delivery":
-                await self._deliver(request)
-            if action == "timeout_after_commit":
-                self.advance(self._timeout_ms)
-                result = ProxyResponse(None, None, timed_out=True)
-            else:
-                result = actual
+            result = actual
+            if decision is not None and action in AFTER_ACCEPT_ACTIONS and not self.fired:
+                accepted = actual.status_code is not None and 200 <= actual.status_code < 300
+                if not accepted:
+                    # Unchanged: the agent sees the service's own rejection.
+                    self.rejected_target_calls += 1
+                else:
+                    self.fired = True
+                    extra = (
+                        {"rejected_before": self.rejected_target_calls}
+                        if self.rejected_target_calls
+                        else {}
+                    )
+                    self._inject(decision, request, **extra)
+                    if action == "duplicate_delivery":
+                        await self._deliver(request)
+                    else:
+                        self.advance(self._timeout_ms)
+                        result = ProxyResponse(None, None, timed_out=True)
 
         self._recorder.emit(
             "proxy",
@@ -190,3 +209,20 @@ class FaultProxy:
             timed_out=result.timed_out,
         )
         return result
+
+    def finish(self) -> None:
+        """Record an after-accept fault that never found an accepted call (D68)."""
+        policy = self._policy
+        if policy is None or self.fired or policy.name not in AFTER_ACCEPT_ACTIONS:
+            return
+        self._recorder.emit(
+            "proxy",
+            "fault_not_fired",
+            fault_type=policy.name,
+            step=policy.target_step,
+            rejected_calls=self.rejected_target_calls,
+            explanation=(
+                f"No call to {policy.target_step} was accepted by the service, so the fault "
+                f"never fired ({self.rejected_target_calls} rejected)."
+            ),
+        )

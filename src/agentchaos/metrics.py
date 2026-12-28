@@ -16,6 +16,8 @@ from agentchaos.results.verdicts import (
 )
 
 INDETERMINATE = "indeterminate"
+# Counter key for runs whose fault never fired (D68); not an outcome.
+FAULT_NOT_FIRED = "fault_not_fired"
 OUTCOME_COLUMNS = (*[c.value for c in Classification], INDETERMINATE)
 
 
@@ -52,6 +54,10 @@ class Cell:
     runs: int = 0
     # Created but never finished (the process died mid-run). Shown, never counted.
     unfinished: int = 0
+    # Of `runs`: the fault found no accepted call, so the run never faced it (D68).
+    # Still counted (an agent or control outcome), and shown so it is not read as
+    # a recovery from the fault.
+    fault_not_fired: int = 0
     outcomes: Counter[str] = field(default_factory=Counter)
     violations: Counter[str] = field(default_factory=Counter)
     duplicate_requests: int = 0
@@ -75,6 +81,7 @@ class Cell:
             "controls": self.controls,
             "runs": self.runs,
             "unfinished": self.unfinished,
+            "fault_not_fired": self.fault_not_fired,
             "outcomes": {name: self.outcomes[name] for name in OUTCOME_COLUMNS},
             "verified_pct": self.verified_pct,
             "violations_by_type": dict(sorted(self.violations.items())),
@@ -97,6 +104,7 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
     # Counted by today's invariants; stored verdicts are kept beside them (D67).
     rows = store.list_runs(batch_id)
     found = verdicts(store, batch_id, runs=rows)
+    unfired = store.run_ids_with_event("fault_not_fired")
     for run in rows:
         key = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
         cell = cells.setdefault(key, Cell(*key))
@@ -105,6 +113,8 @@ def benchmark_matrix(store: ResultsStore, batch_id: str) -> list[Cell]:
             cell.unfinished += 1
             continue
         by_run[run["run_id"]] = cell
+        if run["run_id"] in unfired:
+            cell.fault_not_fired += 1
         cell.runs += 1
         cell.outcomes[current_classification(run, found) or INDETERMINATE] += 1
         cell.duplicate_requests += run["duplicate_requests"]
@@ -182,6 +192,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
             aborted.add(run_id)
     # A run whose agent code crashed says nothing about the model either (D61).
     crashed = store.run_ids_with_event("agent_crashed")
+    # A run whose fault found no accepted call never faced it (D68).
+    unfired = store.run_ids_with_event("fault_not_fired")
     rows = store.list_runs()
     found = verdicts(store, runs=rows)
     for run in rows:
@@ -203,6 +215,7 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "latencies": [],
                 "provider_aborted_runs": 0,
                 "agent_crashed_runs": 0,
+                "fault_not_fired_runs": 0,
                 "model_output_error_runs": 0,
                 "rejudged": [],
                 "scenarios": {},
@@ -216,6 +229,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
             group["agent_crashed_runs"] += 1
             continue
         group["runs"] += 1
+        if run["run_id"] in unfired:
+            group["fault_not_fired_runs"] += 1
         if run["run_id"] in model_failed:
             group["model_output_error_runs"] += 1
         outcome = current_classification(run, found) or INDETERMINATE
@@ -233,6 +248,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         # Totals mix faults and controls; per scenario is the comparable view.
         cell = (run["fault_type"] or "no_fault", controls_label(run["controls"]))
         group["scenarios"].setdefault(cell, Counter())[outcome] += 1
+        if run["run_id"] in unfired:
+            group["scenarios"][cell][FAULT_NOT_FIRED] += 1
         # Controls off, the faulted step decides the damage (a repeated
         # confirm_order is harmless; a repeated create_invoice is not).
         if not run["controls"] and run["fault_type"]:
@@ -240,6 +257,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 (e for e in store.events(run["run_id"]) if e["kind"] == "run_started"), None
             )
             step = (started or {}).get("payload", {}).get("fault_target_step") or "unknown"
+            if run["run_id"] in unfired:
+                step = "fault never fired"  # it hit no step (D68)
             group["steps"].setdefault((run["fault_type"], step), Counter())[outcome] += 1
         for name in ("llm_calls", "prompt_tokens", "completion_tokens", "billed_cost_usd"):
             group[name] += run[name]
@@ -263,7 +282,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                     {
                         "fault_type": fault_type,
                         "controls": label,
-                        "runs": sum(counts.values()),
+                        "runs": sum(counts[name] for name in OUTCOME_COLUMNS),
+                        "fault_not_fired": counts[FAULT_NOT_FIRED],
                         "outcomes": {name: counts[name] for name in OUTCOME_COLUMNS},
                     }
                     for (fault_type, label), counts in sorted(scenarios.items())
@@ -310,6 +330,12 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 + (
                     f"; {group['agent_crashed_runs']} more ended by a harness crash, excluded"
                     if group["agent_crashed_runs"]
+                    else ""
+                )
+                + (
+                    f"; {group['fault_not_fired_runs']} of these had a fault that never fired"
+                    " (no call to the faulted step was accepted), counted"
+                    if group["fault_not_fired_runs"]
                     else ""
                 ),
             }

@@ -10,7 +10,8 @@ const LANES: { id: TimelineEvent["lane"]; title: string; sub: string }[] = [
 const GRID = "grid grid-cols-timeline";
 
 function tone(event: TimelineEvent): string {
-  if (event.kind === "fault_injected" || event.kind === "escalation") return "border-l-manual";
+  if (event.kind === "fault_injected" || event.kind === "fault_not_fired" || event.kind === "escalation")
+    return "border-l-manual";
   if (event.kind === "invariants_checked") return event.payload.passed ? "border-l-verified" : "border-l-violation";
   if (event.kind.startsWith("control_")) return "border-l-accent";
   if (event.kind === "observation" && event.payload.timed_out) return "border-l-partial";

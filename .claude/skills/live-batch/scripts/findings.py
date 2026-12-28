@@ -21,6 +21,11 @@ aborted_by_batch = Counter(
     r["batch_id"] + "/" + r["provider"] for r in runs if r["run_id"] in aborted
 )
 runs = [r for r in runs if r["run_id"] not in aborted]
+# Counted, but flagged: the fault found no accepted call, so these runs never faced it (D68).
+unfired = s.run_ids_with_event("fault_not_fired")
+print(
+    "== fault never fired (counted):", sorted(r["run_id"] for r in runs if r["run_id"] in unfired)
+)
 WRITE_TOOLS = {
     "create_order",
     "reserve_inventory",
@@ -48,6 +53,8 @@ pc = defaultdict(Counter)
 on = defaultdict(list)
 tokens = defaultdict(list)
 for r in runs:
+    if r["run_id"] in unfired:
+        continue  # no fault landed, so there is no behaviour after it to tally (D68)
     evs = s.events(r["run_id"])
     m = model(r)
     cls = current_classification(r, found) or "indeterminate"
@@ -120,7 +127,12 @@ print("== model output errors:", sorted(model_failed & {r["run_id"] for r in run
 print("== aborted by batch:", dict(aborted_by_batch), "total", sum(aborted_by_batch.values()))
 est = [r["estimated_cost_usd"] for r in runs if r["provider"] == "groq" and r["estimated_cost_usd"]]
 lat = [r["latency_ms"] for r in runs]
-print("== groq est cost range", min(est), max(est), "| latency s", min(lat) / 1000, max(lat) / 1000)
+print(
+    "== groq est cost range",
+    (min(est), max(est)) if est else "no groq runs",
+    "| latency s",
+    (min(lat) / 1000, max(lat) / 1000) if lat else "no runs",
+)
 print("== billed total", sum(r["billed_cost_usd"] for r in runs))
 
 # --- garbled ids (README "Garbled ids" bullet) ------------------------------

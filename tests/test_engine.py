@@ -261,3 +261,21 @@ async def test_run_id_taken_by_another_process_is_skipped(engine: Engine) -> Non
     summary = await engine.run(RunConfig("baseline", seed=42))
     assert summary.run_id == "run_000003"
     assert summary.state is ExecutionState.RESOLVED
+
+
+@pytest.mark.parametrize("fault_type", ["timeout_after_commit", "duplicate_delivery"])
+async def test_a_run_whose_target_step_is_never_accepted_records_the_unfired_fault(
+    engine: Engine, fault_type: str
+) -> None:
+    from tests.conftest import RejectedOnlyAgent
+
+    summary = await engine.run(
+        RunConfig("typo", seed=42, fault_type=fault_type, target_step="create_order"),
+        agent_factory=RejectedOnlyAgent,
+    )
+    events = engine.store.events(summary.run_id)
+    assert [e["kind"] for e in events if e["kind"] == "fault_injected"] == []
+    (unfired,) = (e for e in events if e["kind"] == "fault_not_fired")
+    assert unfired["payload"]["fault_type"] == fault_type
+    assert unfired["payload"]["step"] == "create_order"
+    assert unfired["payload"]["rejected_calls"] == 1

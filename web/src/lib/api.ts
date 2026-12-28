@@ -78,6 +78,8 @@ export interface Cell {
   runs: number;
   /** Created but never finished; shown apart, never counted. */
   unfinished: number;
+  /** The fault found no accepted call (D68); shown apart, never counted. */
+  fault_not_fired: number;
   outcomes: Record<Exclude<Outcome, "unfinished">, number>;
   verified_pct: number | null;
   violations_by_type: Record<string, number>;
@@ -183,6 +185,7 @@ export interface LiveModel {
   note: string;
   provider_aborted_runs: number;
   agent_crashed_runs: number;
+  fault_not_fired_runs: number;
   model_output_error_runs: number;
   scenarios: LiveScenario[];
   controls_off_by_step: LiveStepRow[];

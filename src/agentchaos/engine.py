@@ -317,6 +317,7 @@ class Engine:
                 for control in controls:
                     await control.on_workflow_failed(failure, control_send)
             tool_calls = proxy.calls
+            proxy.finish()
 
         agent_done_ms = clock.now_ms()
 

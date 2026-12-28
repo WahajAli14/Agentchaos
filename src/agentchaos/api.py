@@ -42,10 +42,10 @@ STATIC = Path(__file__).parent / "static"
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 FAULT_DESCRIPTIONS = {
-    "timeout_after_commit": "The request reaches the service and commits. The response is lost, "
-    "so the agent sees a timeout.",
-    "duplicate_delivery": "The request is delivered to the service twice. The agent sees one "
-    "normal response.",
+    "timeout_after_commit": "The first call the service accepts commits, and its response is "
+    "lost, so the agent sees a timeout. Rejected calls pass through; the fault fires once.",
+    "duplicate_delivery": "The first call the service accepts is delivered twice. The agent sees "
+    "one normal response. Rejected calls pass through; the fault fires once.",
     "partial_commit": "Earlier steps commit, then the next step's service is unavailable for "
     "every attempt.",
 }

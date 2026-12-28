@@ -33,10 +33,47 @@ describe("buildRows", () => {
   });
 });
 
+describe("buildRows with the fault placed after the service accepted the call (D68)", () => {
+  const placed = [
+    ev(0, "agent", "tool_call", 40, { step: "create_invoice", attempt: 1, method: "POST", service: "billing", path: "/invoices" }),
+    ev(1, "proxy", "delivered", 60, { step: "create_invoice", purpose: "step", method: "POST", service: "billing", path: "/invoices", status: 201 }),
+    ev(2, "ground_truth", "state_change", 60, { service: "billing", table: "invoices", id: "inv_1", change: "inserted", row: { order_id: "ord_1" } }),
+    ev(3, "proxy", "fault_injected", 60, { fault_type: "duplicate_delivery", step: "create_invoice", attempt: 1 }),
+    ev(4, "proxy", "delivered", 80, { step: "create_invoice", purpose: "step", method: "POST", service: "billing", path: "/invoices", status: 201 }),
+    ev(5, "ground_truth", "state_change", 80, { service: "billing", table: "invoices", id: "inv_2", change: "inserted", row: { order_id: "ord_1" } }),
+    ev(6, "proxy", "response_to_agent", 80, { step: "create_invoice", attempt: 1, status: 201, timed_out: false }),
+  ];
+  const rows = buildRows({ events: placed, mismatches: [{ seq: 3, logical_ms: 60, step: "create_invoice", fault_type: "duplicate_delivery", explanation: "Twice." }] });
+
+  it("counts the write the accepted call made before the fault was recorded", () => {
+    expect(rows[3].mismatch).toEqual({
+      explanation: "Twice.",
+      told: "status 201",
+      actual: ["billing.invoices inv_1 inserted", "billing.invoices inv_2 inserted"],
+    });
+  });
+
+  it("does not reach back into an earlier call to the same step", () => {
+    const earlier = [
+      ev(0, "proxy", "delivered", 20, { step: "create_invoice", purpose: "step", status: 422 }),
+      ev(1, "proxy", "response_to_agent", 20, { step: "create_invoice", attempt: 1, status: 422, timed_out: false }),
+      ...placed.slice(1).map((e) => ({ ...e, seq: e.seq + 1 })),
+    ];
+    const shifted = buildRows({ events: earlier, mismatches: [{ seq: 4, logical_ms: 60, step: "create_invoice", fault_type: "duplicate_delivery", explanation: "Twice." }] });
+    expect(shifted[4].mismatch?.actual).toEqual(["billing.invoices inv_1 inserted", "billing.invoices inv_2 inserted"]);
+  });
+});
+
 describe("describe", () => {
   it("names the real thing for each event kind", () => {
     expect(describeEvent(events[5]).title).toBe("Sees TIMEOUT for create_invoice");
     expect(describeEvent(events[3]).detail).toContain("inv_1 order_id=ord_1 status=issued");
     expect(describeEvent(ev(9, "agent", "something_new", 0, { a: 1 })).title).toBe("something_new");
+    expect(describeEvent(ev(9, "proxy", "fault_injected", 0, { fault_type: "timeout_after_commit", step: "create_order", attempt: 2, rejected_before: 1 })).detail).toBe(
+      "create_order, attempt 2, after 1 rejected call",
+    );
+    const unfired = describeEvent(ev(9, "proxy", "fault_not_fired", 0, { fault_type: "duplicate_delivery", step: "create_order", rejected_calls: 2, explanation: "x" }));
+    expect(unfired.title).toBe("Fault never fired: duplicate_delivery");
+    expect(unfired.detail).toBe("no call to create_order was accepted (2 rejected)");
   });
 });

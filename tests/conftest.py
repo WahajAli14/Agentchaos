@@ -64,3 +64,28 @@ def engine(cluster: ServiceCluster, store: ResultsStore, tmp_path: Path) -> Iter
     engine = Engine(cluster, store, tmp_path / "control")
     yield engine
     engine.close()
+
+
+class RejectedOnlyAgent:
+    """Calls create_order once with an input the service rejects (422), then stops.
+
+    With a fault on create_order, no call is ever accepted, so the fault never fires.
+    """
+
+    def __init__(self, spec: Any, send: Any, recorder: Any, run_id: str) -> None:
+        self._send, self._run_id = send, run_id
+
+    async def run(self, order: dict[str, Any]) -> Any:
+        from agentchaos.agent import AgentResult
+        from agentchaos.interfaces import ProxyRequest, StepRequest
+
+        response = await self._send(
+            ProxyRequest(
+                self._run_id,
+                "create_order",
+                1,
+                StepRequest("orders", "POST", "/orders", json={**order, "quantity": -1}),
+            )
+        )
+        assert response.status_code == 422 and not response.timed_out
+        return AgentResult(believed_outcome="failed", context={}, failed_step="create_order")

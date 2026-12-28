@@ -55,7 +55,17 @@ export function describe(event: TimelineEvent): Described {
     case "escalation":
       return { title: "Control escalates to a person", detail: `${p.message} Still live: ${json(p.leftover)}` };
     case "fault_injected":
-      return { title: `Fault: ${p.fault_type}`, detail: `${p.step}, attempt ${p.attempt}` };
+      return {
+        title: `Fault: ${p.fault_type}`,
+        detail: `${p.step}, attempt ${p.attempt}${
+          p.rejected_before ? `, after ${p.rejected_before} rejected call${p.rejected_before === 1 ? "" : "s"}` : ""
+        }`,
+      };
+    case "fault_not_fired":
+      return {
+        title: `Fault never fired: ${p.fault_type}`,
+        detail: `no call to ${p.step} was accepted (${p.rejected_calls} rejected)`,
+      };
     case "delivered":
       return {
         title: `Service answers ${p.status}`,
@@ -121,6 +131,20 @@ export function buildRows(detail: Pick<RunDetail, "events" | "mismatches">): Row
     let mismatch: Mismatch | null = null;
     const explanation = explanations.get(event.seq);
     if (explanation !== undefined) {
+      // Since D68 the fault is recorded once the service accepted the call, so
+      // that call's own delivery and writes come just before it. Reach back to
+      // them, but never past the response to an earlier call to the same step.
+      let start = index;
+      for (let i = index - 1; i >= 0; i--) {
+        const e = detail.events[i];
+        if (e.payload.step !== event.payload.step) continue;
+        if (e.kind === "response_to_agent") break;
+        if (e.kind === "delivered" && e.payload.purpose === "step") {
+          start = i;
+          break;
+        }
+      }
+      const before = detail.events.slice(start, index);
       const rest = detail.events.slice(index + 1);
       const end = rest.findIndex((e) => e.kind === "response_to_agent" && e.payload.step === event.payload.step);
       const window = end === -1 ? rest : rest.slice(0, end + 1);
@@ -128,7 +152,7 @@ export function buildRows(detail: Pick<RunDetail, "events" | "mismatches">): Row
       mismatch = {
         explanation,
         told: told ? (told.payload.timed_out ? "TIMEOUT" : `status ${told.payload.status}`) : "nothing",
-        actual: window
+        actual: [...before, ...window]
           .filter((e) => e.kind === "state_change")
           .map((e) => `${e.payload.service}.${e.payload.table} ${e.payload.id} ${e.payload.change}`),
       };

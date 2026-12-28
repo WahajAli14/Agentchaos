@@ -18,6 +18,7 @@ from agentchaos.metrics import (
     percentile,
 )
 from agentchaos.results.store import ResultsStore
+from agentchaos.services.cluster import ServiceCluster
 
 STATIC = Path(__file__).resolve().parents[1] / "src" / "agentchaos" / "static"
 
@@ -346,3 +347,101 @@ async def test_seeds_beyond_sqlite_range_are_refused_before_anything_runs(
     assert engine.store.count_runs() == 0
     with pytest.raises(ValueError, match="seed"):
         RunConfig("s", seed=too_big)
+
+
+async def test_runs_whose_fault_never_fired_stay_counted_and_are_flagged(engine: Engine) -> None:
+    """D68: the run is still an agent result (it may never have reached the
+    faulted step, or a control blocked it), so it is counted, and every view
+    says how many runs in it never faced the fault."""
+    from agentchaos.invariants.order import order_invariants
+    from agentchaos.live import live_report
+    from agentchaos.metrics import invariant_breakdown, live_model_stats
+    from tests.conftest import RejectedOnlyAgent
+
+    for mode in ("deterministic", "live"):
+        await engine.run(
+            RunConfig(
+                "unfired",
+                seed=42,
+                fault_type="timeout_after_commit",
+                target_step="create_order",
+                batch_id=f"b_{mode}",
+                mode=mode,
+            ),
+            agent_factory=RejectedOnlyAgent,
+        )
+        await engine.run(
+            RunConfig(
+                "fired",
+                seed=42,
+                fault_type="timeout_after_commit",
+                target_step="create_order",
+                batch_id=f"b_{mode}",
+                mode=mode,
+            )
+        )
+
+    (cell,) = benchmark_matrix(engine.store, "b_deterministic")
+    summary = cell.as_dict()
+    assert (summary["runs"], summary["fault_not_fired"]) == (2, 1)
+    assert sum(summary["outcomes"].values()) == 2 and len(summary["run_ids"]) == 2
+    # The Invariants view covers the same runs as the matrix.
+    breakdown = invariant_breakdown(
+        engine.store, "b_deterministic", {i.name: i.description for i in order_invariants()}
+    )
+    assert {entry["runs_checked"] for entry in breakdown} == {2}
+
+    (model,) = live_model_stats(engine.store)
+    assert (model["runs"], model["fault_not_fired_runs"]) == (2, 1)
+    assert sum(model["outcomes"].values()) == 2
+    assert [(c["runs"], c["fault_not_fired"]) for c in model["scenarios"]] == [(2, 1)]
+    assert "1 of these had a fault that never fired" in model["note"]
+    assert "1 of these runs had a fault that never fired" in live_report(engine.store)
+    # The fault hit no step, so the by-step table does not file it under one.
+    assert [(r["step"], r["runs"]) for r in model["controls_off_by_step"]] == [
+        ("create_order", 1),
+        ("fault never fired", 1),
+    ]
+
+
+async def test_live_findings_script_reads_a_run_whose_fault_never_fired(
+    cluster: ServiceCluster, tmp_path: Path
+) -> None:
+    """A live run that never got its faulted step accepted has no timed-out
+    observation; the findings script must not crash on it (D68)."""
+    import os
+    import subprocess
+    import sys
+
+    from tests.conftest import RejectedOnlyAgent
+
+    store = ResultsStore(tmp_path / "live.db")
+    engine = Engine(cluster, store, tmp_path / "control")
+    try:
+        await engine.run(
+            RunConfig(
+                "unfired",
+                seed=42,
+                fault_type="timeout_after_commit",
+                target_step="create_order",
+                batch_id="live_000001",
+                mode="live",
+            ),
+            agent_factory=RejectedOnlyAgent,
+        )
+    finally:
+        engine.close()
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run(
+        [
+            sys.executable,
+            str(root / ".claude/skills/live-batch/scripts/findings.py"),
+            str(store.db_path),
+        ],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    store.close()
+    assert out.returncode == 0, out.stderr
+    assert "== fault never fired (counted): ['run_000001']" in out.stdout

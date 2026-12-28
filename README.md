@@ -52,6 +52,10 @@ flowchart LR
 - **Fault proxy.** Three faults, chosen and placed by a seeded RNG:
   - `timeout_after_commit`: the request commits, the response is lost.
   - `duplicate_delivery`: the request is delivered twice, the agent sees one response.
+  - Both hit the first call to the target step that the service accepts (any
+    2xx), once per run. A rejected call (say, a mistyped id) passes through
+    unchanged and the fault waits; if no call is accepted, the run records that
+    the fault never fired and the reports flag it (D68).
   - `partial_commit`: earlier steps commit, then the next service is down for every attempt.
 - **Ground truth.** After every run, eight invariants are checked against the
   databases, never against API responses.

@@ -19,13 +19,17 @@ def _targets(request: ProxyRequest, step: str) -> bool:
 
 @dataclass(frozen=True)
 class TimeoutAfterCommit:
-    """The first attempt reaches the service and commits; the response is lost."""
+    """The first call the service accepts commits; its response is lost.
+
+    The proxy places it: a rejected call (a 4xx for a garbled id, say) passes
+    through unchanged, and the fault waits for the first 2xx, once per run (D68).
+    """
 
     target_step: str
     name: str = "timeout_after_commit"
 
     def decide(self, request: ProxyRequest) -> FaultDecision:
-        if _targets(request, self.target_step) and request.attempt == 1:
+        if _targets(request, self.target_step):
             return FaultDecision(
                 "timeout_after_commit",
                 self.name,
@@ -36,13 +40,16 @@ class TimeoutAfterCommit:
 
 @dataclass(frozen=True)
 class DuplicateDelivery:
-    """The first attempt is delivered to the service twice; the agent sees one response."""
+    """The first call the service accepts is delivered twice; the agent sees one response.
+
+    Placed by the proxy like `TimeoutAfterCommit` (D68).
+    """
 
     target_step: str
     name: str = "duplicate_delivery"
 
     def decide(self, request: ProxyRequest) -> FaultDecision:
-        if _targets(request, self.target_step) and request.attempt == 1:
+        if _targets(request, self.target_step):
             return FaultDecision(
                 "duplicate_delivery",
                 self.name,
@@ -69,6 +76,9 @@ class PartialCommit:
 
 
 FAULT_TYPES = ("timeout_after_commit", "duplicate_delivery", "partial_commit")
+# Faults that act on a call the service has accepted. The proxy delivers first
+# and applies them to the first 2xx only, once per run (D68).
+AFTER_ACCEPT_ACTIONS = frozenset({"timeout_after_commit", "duplicate_delivery"})
 
 # Steps each fault may hit. partial_commit needs at least one earlier committed
 # step, and skips the optional notification (its failure does not fail the workflow).

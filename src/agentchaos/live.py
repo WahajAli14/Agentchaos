@@ -258,6 +258,12 @@ def live_report(store: ResultsStore) -> str:
                 f"{model['agent_crashed_runs']} more runs ended when the harness crashed "
                 "and are excluded."
             )
+        if model["fault_not_fired_runs"]:
+            lines.append(
+                f"{model['fault_not_fired_runs']} of these runs had a fault that never fired "
+                "(no call to the faulted step was accepted); they are counted, but did not "
+                "face the fault (D68)."
+            )
         if model["rejudged"]:
             changed = ", ".join(
                 f"`{r['run_id']}` ({r['stored']} -> {r['current']}: {', '.join(r['invariants'])})"
