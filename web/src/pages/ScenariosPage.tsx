@@ -6,6 +6,7 @@ import { OUTCOME_STYLE, OutcomeBadge } from "../components/OutcomeBadge";
 import { Code, EmptyState, ErrorState, SkeletonBlock } from "../components/States";
 import { api, controlsLabel, outcomeOf, type Outcome } from "../lib/api";
 import { fixed, OUTCOME_ORDER } from "../lib/format";
+import { stepToSend } from "../lib/runs";
 import { useKeys } from "../lib/useKeys";
 
 const BASELINE = { fault_type: "no_fault", description: "No fault is injected. The workflow should end verified.", eligible_steps: [] as string[] };
@@ -19,10 +20,18 @@ export function ScenariosPage() {
   const bench = useQuery({ queryKey: ["benchmark", "latest"], queryFn: () => api.benchmark() });
   const [controls, setControls] = useState<string[]>([]);
   const [seed, setSeed] = useState<number | null>(null);
-  const [step, setStep] = useState("");
+  // The step chosen for one fault; it never carries over to another (j/k, back/forward).
+  const [chosen, setChosen] = useState({ fault: "", step: "" });
+  const step = chosen.fault === fault ? chosen.step : "";
+  const setStep = (name: string) => setChosen({ fault, step: name });
+  // Set synchronously, so a second r pressed before React re-renders cannot start another run.
+  const submitting = useRef(false);
 
   const start = useMutation({
     mutationFn: api.startRun,
+    onSettled: () => {
+      submitting.current = false;
+    },
     onSuccess: async ({ run_id }) => {
       await client.invalidateQueries({ queryKey: ["runs"] });
       await client.invalidateQueries({ queryKey: ["batches"] });
@@ -65,7 +74,7 @@ export function ScenariosPage() {
         <ul className="w-72 shrink-0 overflow-auto border-r border-border" aria-label="Fault scenarios">
           {faults.map((item) => (
             <li key={item.fault_type}>
-              <Link to={`/scenarios/${item.fault_type}`} onClick={() => setStep("")}
+              <Link to={`/scenarios/${item.fault_type}`}
                 className={`block border-b border-l-2 border-border px-3 py-2 transition-colors hover:bg-raised ${
                   item.fault_type === selected.fault_type ? "border-l-accent bg-raised" : "border-l-transparent"
                 }`}>
@@ -81,9 +90,12 @@ export function ScenariosPage() {
           <p className="mt-1 max-w-2xl text-muted">{selected.description}</p>
           <form ref={formRef} className="mt-4 max-w-2xl space-y-4" onSubmit={(e) => {
             e.preventDefault();
+            // The r shortcut submits the form directly, so a disabled button does not guard it.
+            if (submitting.current || start.isPending || !scenarios.data.can_run) return;
+            submitting.current = true;
             start.mutate({
               fault_type: selected.fault_type === "no_fault" ? null : selected.fault_type,
-              controls, seed: effectiveSeed, target_step: step || null,
+              controls, seed: effectiveSeed, target_step: stepToSend(selected.eligible_steps, step),
             });
           }}>
             <fieldset className="rounded border border-border">

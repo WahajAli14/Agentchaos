@@ -7,6 +7,7 @@ import { OUTCOME_STYLE, OutcomeBadge } from "../components/OutcomeBadge";
 import { Code, EmptyState, ErrorState, SkeletonBlock } from "../components/States";
 import { api, type Cell, type Outcome } from "../lib/api";
 import { fixed, OUTCOME_LABEL, OUTCOME_ORDER, signed } from "../lib/format";
+import { matrixBatches } from "../lib/runs";
 
 const FILL: Record<string, string> = {
   verified_recovery: "var(--verified)",
@@ -90,7 +91,7 @@ export function BenchmarkPage() {
       <label className="text-xs text-muted" htmlFor="bench-batch">Batch</label>
       <select id="bench-batch" value={bench.data?.batch_id ?? ""} onChange={(e) => setParams({ batch: e.target.value })}
         className="h-7 rounded border border-border bg-surface px-2 font-mono text-xs">
-        {batches.data?.filter((b) => b.batch_id !== "adhoc").map((b) => (
+        {matrixBatches(batches.data ?? []).map((b) => (
           <option key={b.batch_id} value={b.batch_id}>{b.batch_id} ({b.runs} runs)</option>
         ))}
       </select>

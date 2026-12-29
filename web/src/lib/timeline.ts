@@ -74,7 +74,9 @@ export function describe(event: TimelineEvent): Described {
     case "fault_not_fired":
       return {
         title: `Fault never fired: ${p.fault_type}`,
-        detail: `no call to ${p.step} was accepted (${p.rejected_calls} rejected)`,
+        detail: p.rejected_calls
+          ? `no call to ${p.step} was accepted (${p.rejected_calls} rejected)`
+          : `the agent never called ${p.step}`,
       };
     case "delivered":
       return {

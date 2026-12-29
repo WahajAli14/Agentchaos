@@ -4,6 +4,7 @@ import { Code, EmptyState, ErrorState, SkeletonBlock } from "../components/State
 import { CheckIcon, CrossIcon, UnknownIcon } from "../components/icons";
 import { api, type ProviderStatus } from "../lib/api";
 import { fixed, OUTCOME_LABEL, OUTCOME_ORDER, usd } from "../lib/format";
+import { quotaNote } from "../lib/runs";
 
 function Health({ provider }: { provider: ProviderStatus }) {
   if (!provider.enabled) {
@@ -70,7 +71,7 @@ export function ProvidersPage() {
                     <td className="px-2 font-mono text-xs">{p.model ?? "–"}</td>
                     <td className="px-2 font-mono text-xs">{p.masked_key || (p.enabled ? "not needed" : "–")}</td>
                     <td className="px-2 text-xs"><Health provider={p} /></td>
-                    <td className="px-2 text-xs text-muted">{p.reason ?? ""}</td>
+                    <td className="px-2 text-xs text-muted">{[p.reason, quotaNote(p)].filter(Boolean).join("; ")}</td>
                     <td className="px-2 font-mono text-xs">{p.circuit ?? "–"}</td>
                     <td className="num px-2 text-right">
                       {p.rate_limit ? `${p.rate_limit.used_last_minute} / ${p.rate_limit.rpm ?? "no limit"}` : "–"}
@@ -96,7 +97,7 @@ export function ProvidersPage() {
         <section>
           <h2 className="mb-2 text-base font-semibold">Failover events since this server started</h2>
           {failovers.length === 0 ? (
-            <EmptyState title="No failover yet">A provider is skipped when it is unhealthy, rate limited or its circuit is open.</EmptyState>
+            <EmptyState title="No failover yet">A provider is skipped when it is unhealthy, rate limited, out of quota or its circuit is open.</EmptyState>
           ) : (
             <table className="w-full max-w-3xl border border-border text-left">
               <thead className="bg-surface text-xs">
@@ -159,6 +160,12 @@ export function ProvidersPage() {
                 ))}
               </tbody>
             </table>
+          )}
+          {models.length > 0 && (
+            <p className="mt-2 text-xs text-muted">
+              Latency is the agent loop&apos;s wall time without our own waits for rate-limit slots and retry backoff
+              (D73). Runs recorded before that change include those waits.
+            </p>
           )}
         </section>
 

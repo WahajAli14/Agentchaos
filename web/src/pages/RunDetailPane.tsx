@@ -3,6 +3,7 @@ import { OUTCOME_STYLE, OutcomeBadge } from "../components/OutcomeBadge";
 import { ErrorState, SkeletonBlock } from "../components/States";
 import { Timeline } from "../components/Timeline";
 import { api, outcomeOf, type RunDetail } from "../lib/api";
+import { exclusionNote } from "../lib/runs";
 import { fixed, usd } from "../lib/format";
 
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
@@ -26,9 +27,15 @@ function Verdict({ detail }: { detail: RunDetail }) {
   const confirmed = outcome.goal_achieved === null ? "unknown" : outcome.goal_achieved ? "yes" : "no";
   const believedSuccess = outcome.agent_believed_outcome === "success";
   const wrongBelief = believedSuccess && kind !== "verified_recovery";
+  const excluded = exclusionNote(detail.excluded);
   return (
     <div className={`rounded border border-l-4 border-border bg-surface p-3 ${OUTCOME_STYLE[kind].border}`} data-testid="verdict">
       <OutcomeBadge outcome={kind} />
+      {excluded && (
+        <p className="mt-1 text-xs font-semibold text-manual" data-testid="excluded-note">
+          Not counted: {excluded}. The verdict below is what the databases show.
+        </p>
+      )}
       <p className="mt-1">{outcome.explanation}</p>
       {stored && (
         <div className="mt-2 border-t border-border pt-2 text-xs" data-testid="stored-verdict">

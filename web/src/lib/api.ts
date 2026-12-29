@@ -20,6 +20,8 @@ export interface Run {
   classification: Classification | null;
   stored_classification?: Classification | null;
   rejudged?: boolean;
+  /** Live runs every report leaves out, and why (D46, D61); null if counted. */
+  excluded?: "provider_aborted" | "agent_crashed" | null;
   /** Run detail only: the explanation recorded with the stored verdict. */
   stored_explanation?: string;
   final_state: string | null;
@@ -55,6 +57,7 @@ export interface Violation {
 
 export interface RunDetail {
   run: Run;
+  excluded: "provider_aborted" | "agent_crashed" | null;
   states: string[];
   events: TimelineEvent[];
   mismatches: { seq: number; logical_ms: number; step: string; fault_type: string; explanation: string }[];
@@ -148,6 +151,8 @@ export interface ProviderStatus {
   masked_key: string;
   supports_tools: boolean | null;
   circuit: string | null;
+  /** Seconds until the provider's quota resets; it is skipped until then. */
+  quota_resets_in_s: number | null;
   rate_limit: { used_last_minute: number; rpm: number | null; used_last_day: number; rpd: number | null } | null;
   calls: number;
   failures: number;

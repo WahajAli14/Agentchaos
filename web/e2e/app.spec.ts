@@ -190,6 +190,8 @@ test("keyboard: Enter on a focused control activates it on the Runs screen", asy
   // A clicked control keeps focus, but once j/k moves the cursor, Enter opens
   // the highlighted row again ("Enter: open the highlighted row").
   await page.goto("/runs?batch=batch_000001&sort=run_id&dir=asc");
+  // j moves through loaded rows: wait for them, as the first half does.
+  await expect(page.locator("#row-run_000001")).toBeVisible();
   await page.getByRole("button", { name: "Seed" }).click();
   await expect(page).toHaveURL(/sort=seed&dir=asc/);
   // Route changes render in a transition: wait for the re-sorted table itself.
@@ -314,4 +316,77 @@ test("a stored run judged again by a newer invariant shows both verdicts and why
   const rechecked = detail.getByRole("row").filter({ hasText: "notification_references_existing_order" });
   await expect(rechecked).toContainText("checked now, added after this run");
   await expect(rechecked).toContainText("ord_typo");
+});
+
+test("scenarios: a step chosen for one fault is never sent for another, and r starts one run", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/runs") sent.push(request.postDataJSON());
+  });
+  await page.goto("/scenarios/duplicate_delivery");
+  await expect(page.getByRole("heading", { name: "duplicate_delivery", level: 2 })).toBeVisible();
+  await page.getByLabel("Step the fault hits").selectOption("notify_customer");
+  await page.locator("body").click({ position: { x: 1, y: 1 } }); // leave the select, so shortcuts work
+  // partial_commit cannot hit notify_customer: the seed must choose instead.
+  await page.keyboard.press("j");
+  await expect(page.getByRole("heading", { name: "partial_commit", level: 2 })).toBeVisible();
+  await expect(page.getByLabel("Step the fault hits")).toHaveValue("");
+  // Two presses before the first run returns: one run, not two.
+  await page.keyboard.press("r");
+  await page.keyboard.press("r");
+  await expect(page).toHaveURL(/\/runs\/run_\d+/);
+  await expect(page.getByTestId("run-detail")).toContainText("partial_commit");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ fault_type: "partial_commit", target_step: null });
+});
+
+test("scenarios: r sends nothing on a server that cannot run scenarios", async ({ page }) => {
+  let posts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/runs") posts += 1;
+  });
+  await page.route("**/api/scenarios", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), can_run: false } });
+  });
+  await page.goto("/scenarios/timeout_after_commit");
+  await expect(page.getByText("This server is read-only")).toBeVisible();
+  await page.keyboard.press("r");
+  await page.waitForTimeout(300);
+  expect(posts).toBe(0);
+  await expect(page).toHaveURL(/\/scenarios\/timeout_after_commit$/);
+});
+
+test("live batches stay off the Benchmark screen, and cut-short runs say they are not counted", async ({ page }) => {
+  await page.route("**/api/batches", async (route) => {
+    const response = await route.fetch();
+    const live = { batch_id: "live_000643", runs: 18, first_seed: 1, last_seed: 3, recorded_at: "2026-12-18T00:00:00", modes: "live", models: "m" };
+    await route.fulfill({ response, json: [live, ...(await response.json())] });
+  });
+  await page.goto("/benchmark");
+  await expect(page.getByTestId("batch-summary")).toBeVisible();
+  await expect(page.locator("#bench-batch option", { hasText: "batch_000001" })).toHaveCount(1);
+  await expect(page.locator("#bench-batch option", { hasText: "live_000643" })).toHaveCount(0);
+  await page.unroute("**/api/batches");
+  // A link to a live batch gets the server's reason, not a matrix of rates.
+  await page.route("**/api/invariants?batch_id=live_000643", (route) =>
+    route.fulfill({ status: 422, json: { detail: "batch live_000643 holds live runs, not a deterministic benchmark; live runs are reported per model on the Providers page" } }),
+  );
+  await page.goto("/invariants?batch=live_000643");
+  await expect(page.getByRole("alert")).toContainText("reported per model on the Providers page");
+
+  const mark = (run: Record<string, unknown>) => ({ ...run, excluded: "provider_aborted" });
+  await page.route(/\/api\/runs(\?[^/]*)?$/, async (route) => {
+    const response = await route.fetch();
+    const runs = (await response.json()) as Record<string, unknown>[];
+    await route.fulfill({ response, json: runs.map((r) => (r.run_id === "run_000001" ? mark(r) : r)) });
+  });
+  await page.route("**/api/runs/run_000001", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), excluded: "provider_aborted" } });
+  });
+  await page.goto("/runs/run_000001?batch=batch_000001");
+  await expect(page.locator("#row-run_000001").getByTestId("excluded")).toBeVisible();
+  await expect(page.locator("#row-run_000002").getByTestId("excluded")).toHaveCount(0);
+  await expect(page.getByTestId("excluded-note")).toContainText("cut short by the provider");
 });

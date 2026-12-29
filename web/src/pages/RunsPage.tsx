@@ -6,6 +6,7 @@ import { OutcomeBadge } from "../components/OutcomeBadge";
 import { Code, EmptyState, ErrorState, SkeletonRows } from "../components/States";
 import { SortIcon } from "../components/icons";
 import { api, controlsLabel, outcomeOf, type Run } from "../lib/api";
+import { exclusionNote } from "../lib/runs";
 import { useKeys } from "../lib/useKeys";
 import { RunDetailPane } from "./RunDetailPane";
 
@@ -161,6 +162,11 @@ export function RunsPage() {
                       <td className="num px-2 text-right text-xs">{run.seed}</td>
                       <td className="px-2">
                         <OutcomeBadge outcome={outcomeOf(run)} />
+                        {run.excluded && (
+                          <span className="ml-1 text-muted" title={exclusionNote(run.excluded) ?? ""} data-testid="excluded">
+                            †<span className="sr-only"> not counted: {exclusionNote(run.excluded)}</span>
+                          </span>
+                        )}
                         {run.rejudged && (
                           <span className="ml-1 text-muted" title={`judged again by a newer invariant; stored as ${run.stored_classification}`}>
                             *<span className="sr-only"> judged again</span>
@@ -193,6 +199,7 @@ export function RunsPage() {
                   ? `first ${MAX_ROWS} of ${rows.length} runs`
                   : `${rows.length} runs`}
             {visible.some((run) => run.rejudged) && " · * judged again by a newer invariant"}
+            {visible.some((run) => run.excluded) && " · † not counted in the live statistics"}
           </div>
         </div>
         <div className="min-w-0 flex-1 overflow-auto">

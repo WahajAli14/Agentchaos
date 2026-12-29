@@ -105,6 +105,16 @@ The Providers health check was never pressed (no provider calls).
 |---|---|---|---|
 | 20 | Runs, run detail | A stored run can now have two verdicts: the one recorded and the one today's invariants give it. Showing only one would either hide the stored record or keep counting a run the reports no longer count. | The badge shows the current verdict with a `*` marker (tooltip and screen-reader text "judged again"); the list footer explains the marker, since a "judged again" label did not fit the Outcome column. The verdict panel shows the stored verdict, the reason and the stored explanation, and the invariants table marks an invariant checked after the run as "checked now, added after this run". |
 
+### Round 7 (2026-12-29): live results and the Scenarios form (D73-D76)
+
+| # | Screen | Finding | Fix |
+|---|---|---|---|
+| 21 | Scenarios | A step chosen for one fault stayed chosen after j/k or back/forward. The dropdown then read "chosen by seed" (or was hidden on `no_fault`) while the form still sent the old step, and the server answered 422. | The chosen step belongs to the fault it was chosen for; the form sends a step only if the fault on screen can hit it. |
+| 22 | Scenarios | `r` submits the form directly, so a disabled Run button did not stop it: two presses stored two runs, and a read-only server still got a request. | The submit handler refuses while a run is in progress (a ref, so a second press before React re-renders is caught) or when the server cannot run scenarios. |
+| 23 | Benchmark, Invariants | The batch picker listed live batches, which then showed cut-short runs and verified percentages. | The picker lists deterministic matrix batches only; the API refuses a live batch with a pointer to the Providers screen, and the error panel shows it. |
+| 24 | Runs, run detail | A run the provider cut short had a normal outcome badge; only "Agent reported: provider_error" hinted that no statistic counts it. | The Runs list marks it with `†` (tooltip and screen-reader text say why, the footer explains the marker; a word label wrapped the narrow Outcome column, as in #20); the verdict panel says "Not counted" and why. |
+| 25 | Providers | A provider out of quota looked healthy with a closed circuit; the failover empty state did not mention quota; latency mixed in our own waits. | The Reason column shows "quota exhausted, resets in ..."; the empty state lists quota; a note under the live table says what latency measures. |
+
 ## Known gaps (not fixed)
 
 - The populated Providers screenshots come from a local database and are not

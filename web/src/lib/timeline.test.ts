@@ -75,6 +75,8 @@ describe("describe", () => {
     const unfired = describeEvent(ev(9, "proxy", "fault_not_fired", 0, { fault_type: "duplicate_delivery", step: "create_order", rejected_calls: 2, explanation: "x" }));
     expect(unfired.title).toBe("Fault never fired: duplicate_delivery");
     expect(unfired.detail).toBe("no call to create_order was accepted (2 rejected)");
+    const neverCalled = describeEvent(ev(9, "proxy", "fault_not_fired", 0, { fault_type: "partial_commit", step: "reserve_inventory", rejected_calls: 0, explanation: "x" }));
+    expect(neverCalled.detail).toBe("the agent never called reserve_inventory");
   });
 
   it("names the two stages of a stale_read fault (D70)", () => {
