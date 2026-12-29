@@ -460,6 +460,111 @@ async def test_200_without_a_completion_every_time_raises_llm_error() -> None:
     assert FAKE_KEY not in str(caught.value)
 
 
+@respx.mock
+async def test_a_daily_reset_on_the_last_attempt_is_still_a_quota() -> None:
+    from agentchaos.llm import LLMQuotaError
+
+    respx.post(URL).mock(
+        side_effect=[httpx.Response(429, headers={"retry-after": "5"})] * 5
+        + [httpx.Response(429, headers={"retry-after": "80000"})]
+    )
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMQuotaError) as caught:
+            await provider(client, []).chat([], [])
+    assert caught.value.retry_after_s == 80000.0
+
+
+@respx.mock
+async def test_whether_a_429_is_a_quota_does_not_depend_on_the_attempt() -> None:
+    from agentchaos.llm import LLMQuotaError
+
+    # 61 s fits in the retries a call has: waited out on attempt 1 and on attempt 5.
+    for earlier in (0, 4):
+        respx.post(URL).mock(
+            side_effect=[httpx.Response(429, headers={"retry-after": "5"})] * earlier
+            + [
+                httpx.Response(429, headers={"retry-after": "61"}),
+                httpx.Response(200, json=completion(content="done")),
+            ]
+        )
+        sleeps: list[float] = []
+        async with httpx.AsyncClient() as client:
+            reply = await provider(client, sleeps).chat([], [])
+        assert reply.content == "done" and sleeps[-1] == 60.0
+    # A reset longer than every retry together is a quota on any attempt.
+    for earlier in (0, 4):
+        respx.post(URL).mock(
+            side_effect=[httpx.Response(429, headers={"retry-after": "5"})] * earlier
+            + [httpx.Response(429, headers={"retry-after": "301"})]
+        )
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(LLMQuotaError):
+                await provider(client, []).chat([], [])
+
+
+def test_retry_after_uses_the_reset_of_the_limit_that_ran_out() -> None:
+    from agentchaos.llm import retry_after_s
+
+    tokens_ran_out = {
+        "x-ratelimit-remaining-requests": "9000",
+        "x-ratelimit-reset-requests": "120m0s",
+        "x-ratelimit-remaining-tokens": "0",
+        "x-ratelimit-reset-tokens": "8s",
+    }
+    assert retry_after_s(tokens_ran_out) == 8.0
+    # Tokens left but not enough for this request: requests are not the cause.
+    assert retry_after_s({**tokens_ran_out, "x-ratelimit-remaining-tokens": "500"}) == 8.0
+    requests_ran_out = {
+        **tokens_ran_out,
+        "x-ratelimit-remaining-requests": "0",
+        "x-ratelimit-remaining-tokens": "5000",
+    }
+    assert retry_after_s(requests_ran_out) == 7200.0
+    both = {**requests_ran_out, "x-ratelimit-remaining-tokens": "0"}
+    assert retry_after_s(both) == 7200.0
+    # Requests left and no token limit reported: no known reset.
+    assert (
+        retry_after_s({"x-ratelimit-remaining-requests": "5", "x-ratelimit-reset-requests": "2h"})
+        is None
+    )
+
+
+def test_retry_after_refuses_unusable_values_and_reads_an_http_date() -> None:
+    from agentchaos.llm import retry_after_s
+
+    for bad in ("inf", "nan", "-5", "1e400"):
+        assert retry_after_s({"retry-after": bad}) is None
+    dated = {
+        "retry-after": "Wed, 30 Dec 2026 00:01:30 GMT",
+        "date": "Wed, 30 Dec 2026 00:00:00 GMT",
+    }
+    assert retry_after_s(dated) == 90.0
+    # A date in the past means retry now.
+    assert retry_after_s({**dated, "date": "Wed, 30 Dec 2026 00:05:00 GMT"}) == 0.0
+
+
+@respx.mock
+async def test_a_short_token_limit_does_not_block_the_provider_for_hours() -> None:
+    respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(
+                429,
+                headers={
+                    "x-ratelimit-remaining-requests": "9000",
+                    "x-ratelimit-reset-requests": "120m0s",
+                    "x-ratelimit-remaining-tokens": "0",
+                    "x-ratelimit-reset-tokens": "8s",
+                },
+            ),
+            httpx.Response(200, json=completion(content="done")),
+        ]
+    )
+    sleeps: list[float] = []
+    async with httpx.AsyncClient() as client:
+        reply = await provider(client, sleeps).chat([], [])
+    assert reply.content == "done" and sleeps == [8.0]
+
+
 def test_retry_after_parsing() -> None:
     from agentchaos.llm import retry_after_s
 
@@ -738,3 +843,242 @@ async def test_a_smoke_batch_that_fails_to_start_removes_its_work_folder(
     # not depend on the garbage collector closing the batch's frame.
     assert caught.traceback
     assert not any((tmp_path / "work").iterdir())
+
+
+class ThrottledModel(NaiveModel):
+    """Each call waits 0.1 s for a (simulated) client-side rate limit, then the
+    model takes 0.05 s. Time is a fake clock, so the test is exact under load."""
+
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.waited_s = 0.0
+
+    async def chat(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+    ) -> LLMResponse:
+        self.clock[0] += 0.1
+        self.waited_s += 0.1
+        self.clock[0] += 0.05
+        return await super().chat(messages, tools)
+
+
+async def test_live_latency_leaves_out_our_own_rate_limit_waits(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr("agentchaos.live_agent.time.perf_counter", lambda: clock[0])
+    model = ThrottledModel(clock)
+    summary = await run_live(engine, model, live_config())
+    outcome = engine.store.outcome(summary.run_id)
+    assert outcome is not None and model.calls == 7
+    # 7 calls: 1.05 s on the wall clock, of which 0.7 s were our own waits.
+    assert outcome["latency_ms"] == pytest.approx(350.0)
+
+
+class CutShort(NaiveModel):
+    """The provider ends the run on the third call (a 429 after every retry)."""
+
+    async def chat(
+        self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+    ) -> LLMResponse:
+        if self.calls >= 2:
+            raise LLMError("fake/naive-v1: HTTP 429 after 6 attempts")
+        return await super().chat(messages, tools)
+
+
+async def test_live_report_coverage_counts_only_counted_runs(engine: Engine) -> None:
+    from agentchaos.live import live_report
+
+    await run_live(
+        engine, CutShort(), RunConfig("live", seed=9, mode="live", batch_id="live_000009")
+    )
+    report = live_report(engine.store)
+    # The only run was cut short: no batch or seed was covered.
+    assert "0 runs in 0 batches" in report and "seeds 9" not in report
+    assert "1 more runs were cut short by the provider and are excluded." in report
+    await run_live(
+        engine, NaiveModel(), RunConfig("live", seed=4, mode="live", batch_id="live_000010")
+    )
+    report = live_report(engine.store)
+    assert "1 runs in 1 batches (live_000010), seeds 4." in report
+
+
+async def test_smoke_summary_leaves_cut_short_runs_out_of_n(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm_pool import ProviderPool
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    class EveryOtherCutShort(FreshNaiveModel):
+        runs = 0
+
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            if messages[-1]["role"] == "user":  # a new run starts
+                EveryOtherCutShort.runs += 1
+            if EveryOtherCutShort.runs % 2 == 0:
+                raise LLMError("fake/naive-v1: HTTP 503 after 6 attempts")
+            return await super().chat(messages, tools)
+
+    model = EveryOtherCutShort()
+    monkeypatch.setattr(
+        ProviderPool, "from_settings", classmethod(lambda cls, s, c: cls.from_providers([model]))
+    )
+
+    async def no_probe(self: ProviderPool) -> None:
+        return None
+
+    monkeypatch.setattr(ProviderPool, "health_check", no_probe)
+    # The breaker must not end the batch here; this test is about the tally.
+    monkeypatch.setattr("agentchaos.llm_pool.CircuitBreaker.record_failure", lambda self: None)
+    assert await live.smoke(settings, 2, provider_name="fake") == 0
+    out = capsys.readouterr().out
+    # Each cell ran 2 runs: one counted, one cut short by the provider.
+    assert "smoke test, n=2" not in out
+    note = "smoke test, n=1, not statistically meaningful"
+    assert out.count(f"{note}; 1 more cut short by the provider, excluded") == 6
+
+
+def test_report_write_refuses_to_wipe_the_tables_without_stored_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import sys
+
+    from agentchaos import live
+    from agentchaos.config import get_settings
+
+    readme = tmp_path / "README.md"
+    original = "intro\n<!-- live-report:start -->\nold tables\n<!-- live-report:end -->\n"
+    readme.write_text(original)
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path / "fresh-checkout"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(sys, "argv", ["live", "report", "--write", str(readme)])
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            live.main()
+    finally:
+        get_settings.cache_clear()
+    assert stopped.value.code == 1
+    assert readme.read_text() == original
+    assert "no live runs stored" in capsys.readouterr().err
+    # Reading the report never creates a results database.
+    assert not (tmp_path / "fresh-checkout" / "results" / "results.db").exists()
+
+
+def test_an_http_date_in_mixed_zone_styles_is_read_not_crashed_on() -> None:
+    from agentchaos.llm import retry_after_s
+
+    # "-0000" parses to a naive datetime, "GMT" to an aware one.
+    mixed = {
+        "retry-after": "Wed, 21 Oct 2026 07:28:00 -0000",
+        "date": "Wed, 21 Oct 2026 07:27:00 GMT",
+    }
+    assert retry_after_s(mixed) == 60.0
+
+
+@respx.mock
+async def test_a_429_on_the_last_attempt_that_tells_its_reset_is_a_quota() -> None:
+    from agentchaos.llm import LLMQuotaError
+
+    # 200 s fits in a call's retries from attempt 1, but not from attempt 4.
+    respx.post(URL).mock(
+        side_effect=[httpx.Response(429, headers={"retry-after": "5"})] * 3
+        + [httpx.Response(429, headers={"retry-after": "200"})]
+        + [httpx.Response(429, headers={"retry-after": "140"})] * 2
+    )
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMQuotaError) as caught:
+            await provider(client, []).chat([], [])
+    # Skipped until the reset (the pool can wait that out), never a breaker failure.
+    assert caught.value.retry_after_s == 140.0
+
+
+async def test_smoke_waits_out_a_short_quota_met_at_the_health_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm import LLMQuotaError
+    from agentchaos.llm_pool import ProviderPool
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    class QuotaAtProbe(FreshNaiveModel):
+        probed = False
+
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            if not self.probed:
+                self.probed = True
+                raise LLMQuotaError("fake/naive-v1: HTTP 429, limit resets in 120 s", 120.0)
+            return await super().chat(messages, tools)
+
+    model = QuotaAtProbe()
+    clock = {"t": 0.0}
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock["t"] += seconds
+
+    def build(cls: type[ProviderPool], s: Settings, c: Any) -> ProviderPool:
+        pool = cls.from_providers([model], now=lambda: clock["t"])
+        pool.sleep = sleep
+        return pool
+
+    monkeypatch.setattr(ProviderPool, "from_settings", classmethod(build))
+    assert await live.smoke(settings, 1, provider_name="fake") == 0
+    assert slept == [120.0]
+    assert capsys.readouterr().out.count("smoke test, n=1") == 6
+
+
+@respx.mock
+async def test_an_outage_with_reset_headers_is_a_provider_failure_not_a_quota() -> None:
+    from agentchaos.llm import LLMQuotaError
+
+    # Some providers send rate-limit headers on every response, 5xx too.
+    headers = {"x-ratelimit-remaining-requests": "100", "x-ratelimit-reset-tokens": "7s"}
+    respx.post(URL).mock(return_value=httpx.Response(503, headers=headers))
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMError) as caught:
+            await provider(client, []).chat([], [])
+    assert not isinstance(caught.value, LLMQuotaError)
+    # A 429 that says "retry now" on the last attempt is no quota either.
+    respx.post(URL).mock(return_value=httpx.Response(429, headers={"retry-after": "0"}))
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(LLMError) as caught:
+            await provider(client, []).chat([], [])
+    assert not isinstance(caught.value, LLMQuotaError)
+
+
+async def test_smoke_that_runs_nothing_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentchaos import live
+    from agentchaos.llm import LLMQuotaError
+    from agentchaos.llm_pool import ProviderPool
+
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    class DailyQuota(FreshNaiveModel):
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            raise LLMQuotaError("fake/naive-v1: HTTP 429, limit resets in 72000 s", 72_000.0)
+
+    model = DailyQuota()
+    monkeypatch.setattr(
+        ProviderPool, "from_settings", classmethod(lambda cls, s, c: cls.from_providers([model]))
+    )
+    assert await live.smoke(settings, 1, provider_name="fake") == 2
+    assert "no run could be started" in capsys.readouterr().err

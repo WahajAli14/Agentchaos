@@ -463,6 +463,12 @@ class ResultsStore:
             row = conn.execute(query).first()
         return row[0] if row else None
 
+    def batch_modes(self, batch_id: str) -> set[str]:
+        """The run modes stored under a batch id (empty if there is no such batch)."""
+        query = select(runs.c.mode).where(runs.c.batch_id == batch_id).distinct()
+        with self.engine.connect() as conn:
+            return {row[0] for row in conn.execute(query)}
+
     def list_batches(self) -> list[dict[str, Any]]:
         """Batches newest first, with run count and the modes and models they contain."""
         query = (

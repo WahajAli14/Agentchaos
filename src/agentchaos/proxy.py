@@ -278,6 +278,7 @@ class FaultProxy:
             result = await self._stale_check(request, self.stale_write)
             self.stale_write = None
         elif decision is not None and action == "fail_before_commit":
+            self.fired = True
             self._inject(decision, request)
             self.advance(self._latency_ms)
             result = ProxyResponse(503, {"error": "service_unavailable"})
@@ -367,18 +368,22 @@ class FaultProxy:
         return stale
 
     def finish(self) -> None:
-        """Record an after-accept fault that never found an accepted call (D68)."""
+        """Record a fault that never fired: no call to its step was accepted (D68),
+        or the agent never called that step at all."""
         policy = self._policy
-        if policy is None or self.fired or policy.name not in AFTER_ACCEPT_ACTIONS:
+        if policy is None or self.fired:
             return
+        explanation = (
+            f"No call to {policy.target_step} was accepted by the service, so the fault "
+            f"never fired ({self.rejected_target_calls} rejected)."
+            if self.rejected_target_calls
+            else f"The agent never called {policy.target_step}, so the fault never fired."
+        )
         self._recorder.emit(
             "proxy",
             "fault_not_fired",
             fault_type=policy.name,
             step=policy.target_step,
             rejected_calls=self.rejected_target_calls,
-            explanation=(
-                f"No call to {policy.target_step} was accepted by the service, so the fault "
-                f"never fired ({self.rejected_target_calls} rejected)."
-            ),
+            explanation=explanation,
         )

@@ -16,6 +16,7 @@ from agentchaos.faults import FAULT_TYPES
 from agentchaos.metrics import benchmark_matrix, controls_delta, controls_label, format_matrix
 from agentchaos.results.store import ResultsStore
 from agentchaos.services.cluster import ServiceCluster
+from agentchaos.tracing import setup_tracing, shutdown_tracing
 from agentchaos.workdirs import work_dirs
 
 ALL_CONTROLS = ("idempotency", "saga", "verify_after_write")
@@ -84,7 +85,12 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=settings.data_dir)
     args = parser.parse_args()
 
-    batch_id, store = asyncio.run(run_benchmark(args.data_dir, args.seeds, args.start_seed))
+    setup_tracing(settings.otel_exporter_otlp_endpoint)
+    try:
+        batch_id, store = asyncio.run(run_benchmark(args.data_dir, args.seeds, args.start_seed))
+    finally:
+        # Spans are exported in batches: flush them before the process exits.
+        shutdown_tracing()
     cells = benchmark_matrix(store, batch_id)
     print(
         f"batch {batch_id}: {sum(c.runs for c in cells)} runs, "

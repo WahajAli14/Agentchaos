@@ -4,14 +4,21 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agentchaos.metrics import is_model_output_error
+from agentchaos.metrics import (
+    AGENT_CRASHED,
+    PROVIDER_ABORTED,
+    live_exclusions,
+    model_output_error_runs,
+)
 from agentchaos.results.store import ResultsStore
 from agentchaos.results.verdicts import current_classification, verdicts
 
 s = ResultsStore(Path(sys.argv[1]))
-aborted, model_failed = set(), set(s.run_ids_with_event("model_output_error"))
-for rid, p in s.event_payloads("llm_error"):
-    (model_failed if is_model_output_error(str(p.get("error", ""))) else aborted).add(rid)
+# The same exclusion rule every report uses (D46, D61).
+excluded = live_exclusions(s)
+aborted = {rid for rid, why in excluded.items() if why == PROVIDER_ABORTED}
+crashed = {rid for rid, why in excluded.items() if why == AGENT_CRASHED}
+model_failed = model_output_error_runs(s)
 
 all_runs = s.list_runs()
 # Counted by today's verdict, as the README and live report are (D67).
@@ -20,7 +27,8 @@ runs = [r for r in all_runs if r["mode"] == "live" and r["final_state"] is not N
 aborted_by_batch = Counter(
     r["batch_id"] + "/" + r["provider"] for r in runs if r["run_id"] in aborted
 )
-runs = [r for r in runs if r["run_id"] not in aborted]
+print("== harness crashed (excluded):", sorted(r["run_id"] for r in runs if r["run_id"] in crashed))
+runs = [r for r in runs if r["run_id"] not in excluded]
 # Counted, but flagged: the fault found no accepted call, so these runs never faced it (D68).
 unfired = s.run_ids_with_event("fault_not_fired")
 print(

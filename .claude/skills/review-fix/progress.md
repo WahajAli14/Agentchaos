@@ -41,3 +41,16 @@ Updated by the review-fix skill. One line per area: status, date, outcome.
 - [x] Phase 2, fault placement option B (D68): `timeout_after_commit` and `duplicate_delivery` fire on the first accepted (2xx) call to the target step, once per run; rejected calls pass through; `fault_not_fired` is recorded when nothing was accepted. 0 stored runs affected (480 stored timeout/duplicate fault events, all on accepted calls). Benchmark unchanged. The timeline's mismatch panel now looks back to the accepted delivery. Runs whose fault never fired stay counted and are flagged (matrix, live stats, live report, by-step table, findings). Code review ran 3 rounds; the round-3 fixes (findings.py crash on an unfired run, by-step row "fault never fired") have tests but were not reviewed again.
 - [x] Phase 3, batch ids (D69): ids are reserved atomically in an append-only `batches` table, same format, skipping ids stored runs use. Proved with a deterministic two-benchmark race (both got `batch_000001` before) and a four-process reservation test.
 - [x] Phase 4, `stale_read` (D70): deterministic-only fault; the next check of the step shows the state before the write. Verify-after-write alone drops to 4/20 (same as no controls); idempotency still 20/20. Live batches keep the original three faults (`LIVE_FAULT_TYPES`).
+
+## Second-opinion review, bugs 1-15 (2026-12-29)
+
+A review of the older `~/Documents` copy listed 15 bugs and 2 minor issues; each was checked against this repo before fixing.
+- [x] Bug 1 (batch did not stop on quota): already fixed here (a7070c5); the reproduction stops after one run.
+- [x] Bugs 2-3, `Retry-After` `inf`/date (D72): reset of the limit that ran out; quota decided by reset length on any attempt.
+- [x] Bugs 6, 11, 12, health-check quota, `select_or_wait` spin (D73).
+- [x] Bugs 4, 5, 7 (D74): one exclusion rule, `metrics.live_exclusions`, for the report, smoke summary, API, UI and `findings.py` (which also missed crashed runs; 0 stored runs are crashed, so its output is unchanged).
+- [x] Bugs 8, 9, 10, 13, 15, duplicated controls (D75); UI findings in DESIGN_REVIEW 21-25.
+- [x] Never-fired `partial_commit` and never-called steps (D76).
+- [x] Bug 14, tracing from the command line (D77).
+- Evidence: 0 stored runs reclassified; the README live block regenerates identically; `results.db` hash unchanged; 20-seed benchmark identical to the D71 run. Found on the way: the e2e test "Enter on a focused control" pressed `j` before the Runs list loaded (it now waits for the rows); `/api/runs` now looks up exclusions only for the rows it returns.
+- Code review: round 1 ran against the stale `~/Documents` copy (its findings were already fixed here, except that a quota just past 300 s ended the batch, now waited out up to 360 s). Round 2 (on this repo): mixed-zone HTTP dates crashed, a last-attempt 429 counted against the circuit, smoke did not wait out a startup quota. Round 3: an outage carrying rate-limit headers read as a quota, and a smoke batch that ran nothing exited 0. All fixed with tests; the round-3 fixes were not reviewed again (3-round cap).

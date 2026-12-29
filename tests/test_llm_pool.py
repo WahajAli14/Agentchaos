@@ -305,3 +305,148 @@ async def test_pool_from_settings_lists_keyless_providers_as_disabled_and_masks_
     for name in ("mistral", "openrouter", "gemini"):
         assert status[name]["enabled"] is False and status[name]["reason"] == "disabled: no key"
     assert FAKE_KEY not in repr(pool.status()) and FAKE_KEY not in repr(pool)
+
+
+async def test_malformed_model_output_does_not_open_the_circuit() -> None:
+    from agentchaos.llm import LLMOutputError
+
+    class Garbled(FakeProvider):
+        async def chat(
+            self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+        ) -> LLMResponse:
+            self.calls += 1
+            raise LLMOutputError(f"{self.name}: HTTP 400: tool_use_failed")
+
+    groq = Garbled("groq", 1)
+    pool = pool_of(groq)
+    for _ in range(5):
+        routed = pool.select()
+        assert routed is not None
+        with pytest.raises(LLMOutputError):
+            await routed.chat([], [])
+    # The provider answered every time; the model is what failed.
+    assert pool.status()[0]["circuit"] == "closed"
+    assert pool.status()[0]["failures"] == 0 and pool.failover_log() == []
+
+
+async def test_a_half_open_circuit_closes_when_the_provider_answers_with_bad_output() -> None:
+    from agentchaos.llm import LLMOutputError
+
+    clock = Clock()
+    groq = FakeProvider("groq", 1)
+    pool = pool_of(groq, clock=clock)
+    groq.failing = True
+    for _ in range(3):
+        routed = pool.select()
+        assert routed is not None
+        with pytest.raises(LLMError):
+            await routed.chat([], [])
+    assert pool.select() is None
+    clock.t = 61
+    groq.failing = False
+
+    async def garbled(messages: Any, tools: Any) -> LLMResponse:
+        raise LLMOutputError("groq: HTTP 400: tool_use_failed")
+
+    groq.chat = garbled  # type: ignore[method-assign]
+    routed = pool.select()
+    assert routed is not None
+    with pytest.raises(LLMOutputError):
+        await routed.chat([], [])
+    assert pool.status()[0]["circuit"] == "closed"
+
+
+async def test_the_rate_limiter_counts_every_http_attempt_of_a_call() -> None:
+    import respx
+
+    from agentchaos.llm import OpenAICompatibleProvider
+
+    clock = Clock()
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.t += seconds
+
+    config = ProviderConfig("groq", 1, "m", True, True, rpm=2)
+    url = "https://llm.test/v1/chat/completions"
+    ok = {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+    with respx.mock:
+        route = respx.post(url).mock(
+            side_effect=[
+                httpx.Response(503),
+                httpx.Response(200, json=ok),
+                httpx.Response(200, json=ok),
+            ]
+        )
+        async with httpx.AsyncClient() as client:
+            inner = OpenAICompatibleProvider(
+                config, "https://llm.test/v1", None, client, sleep=sleep
+            )
+            pool = ProviderPool.from_providers([inner], now=clock)
+            pool.sleep = sleep
+            routed = pool.select()
+            assert routed is not None
+            await routed.chat([], [])  # 503, backoff 2 s, then 200: two requests
+            assert pool.status()[0]["rate_limit"]["used_last_minute"] == 2
+            # The minute is full, so the next call waits for a slot before sending.
+            await routed.chat([], [])
+        assert route.call_count == 3
+    assert slept == [2.0, 58.0]
+    # Both waits are ours, not the model's: a run's latency leaves them out.
+    assert routed.waited_s == 60.0
+
+
+async def test_a_quota_at_health_check_blocks_until_reset_not_for_good() -> None:
+    clock = Clock()
+    groq = FakeProvider("groq", 1)
+    groq.quota_reset_s = 600
+    pool = pool_of(groq, clock=clock)
+    await pool.health_check()
+    assert pool.select() is None
+    assert pool.status()[0]["quota_resets_in_s"] == 600
+    groq.quota_reset_s = None
+    clock.t = 601
+    routed = pool.select()
+    assert routed is not None and (await routed.chat([], [])).content == "ok"
+
+
+async def test_select_or_wait_never_spins_on_a_provider_it_cannot_use() -> None:
+    pool = pool_of(FakeProvider("openrouter", 1, tools=False))
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) > 3:
+            raise AssertionError("select_or_wait is spinning")
+
+    pool.sleep = sleep
+    assert await pool.select_or_wait() is None and slept == []
+
+
+async def test_select_or_wait_waits_out_a_short_quota_but_stops_for_a_long_one() -> None:
+    clock = Clock()
+    groq = FakeProvider("groq", 1)
+    pool = pool_of(groq, clock=clock)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.t += seconds
+
+    pool.sleep = sleep
+    routed = pool.select()
+    assert routed is not None
+    groq.quota_reset_s = 301  # just past what one call retries for
+    with pytest.raises(LLMQuotaError):
+        await routed.chat([], [])
+    groq.quota_reset_s = None
+    # Five minutes is worth waiting for: the batch goes on instead of ending.
+    back = await pool.select_or_wait()
+    assert back is not None and slept == [301.0]
+    assert pool.rate_limit_wait_s == 301.0
+    groq.quota_reset_s = 86_400
+    with pytest.raises(LLMQuotaError):
+        await back.chat([], [])
+    # A daily quota ends the batch at once.
+    assert await pool.select_or_wait() is None and slept == [301.0]

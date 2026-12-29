@@ -25,17 +25,23 @@ from agentchaos.config import Settings, get_settings
 from agentchaos.engine import Engine, RunConfig, RunSummary
 from agentchaos.faults import LIVE_FAULT_TYPES
 from agentchaos.interfaces import CallNext, WorkflowSpec
-from agentchaos.live_agent import PROVIDER_ERROR, LiveAgent, ReplayAgent
+from agentchaos.live_agent import LiveAgent, ReplayAgent
 from agentchaos.llm import LLMProvider
 from agentchaos.llm_pool import ProviderPool
-from agentchaos.metrics import controls_label
+from agentchaos.metrics import AGENT_CRASHED, PROVIDER_ABORTED, controls_label, live_exclusions
 from agentchaos.proxy import Recorder
 from agentchaos.results.store import ResultsStore
 from agentchaos.results.verdicts import verdict
 from agentchaos.services.cluster import ServiceCluster
+from agentchaos.tracing import setup_tracing, shutdown_tracing
 from agentchaos.workdirs import work_dirs
 
 SMOKE_CONTROLS: tuple[tuple[str, ...], ...] = ((), ALL_CONTROLS)
+EXCLUDED = "excluded:"
+EXCLUSION_PHRASES = {
+    PROVIDER_ABORTED: "cut short by the provider",
+    AGENT_CRASHED: "ended by a harness crash",
+}
 
 
 def save_trace(
@@ -116,7 +122,9 @@ async def smoke(
         for row in pool.status():
             state = "healthy" if row["healthy"] else row["reason"]
             print(f"  provider {row['name']}: {state}")
-        if pool.select() is None:
+        # Healthy is enough to start: a per-minute limit or a short quota met at
+        # the health check is waited out by the first select_or_wait below.
+        if not any(member.healthy for member in pool.members):
             print(
                 "No healthy LLM provider. Put one provider key in .env "
                 "(GROQ_API_KEY is the default) or start Ollama.",
@@ -157,19 +165,36 @@ async def smoke(
                     data_dir / "traces",
                 )
                 outcome = judged_outcome(store, summary)
-                if summary.trace and summary.trace[-1].get("believed_outcome") == (PROVIDER_ERROR):
-                    outcome = f"provider_aborted ({outcome} in the databases)"
-                tally.setdefault((model, fault_type, label), Counter())[outcome] += 1
+                # The same rule every report uses (D46, D61): excluded runs are
+                # listed, but never counted in n.
+                excluded = live_exclusions(store, summary.run_id).get(summary.run_id)
+                counts = tally.setdefault((model, fault_type, label), Counter())
+                if excluded is None:
+                    counts[outcome] += 1
+                else:
+                    counts[f"{EXCLUDED}{excluded}"] += 1
+                    outcome = f"{excluded} ({outcome} in the databases), excluded"
                 print(f"  {summary.run_id} {model} {fault_type} [{label}] -> {outcome}")
         finally:
             cleanup.close()
             store.close()
+    if not tally:
+        # Healthy at the check, but no provider could serve (e.g. a daily quota).
+        print(f"no run could be started; batch {batch_id} is empty", file=sys.stderr)
+        for event in pool.failover_log():
+            print(f"  skipped {event['skipped']} ({event['reason']})", file=sys.stderr)
+        return 2
     print(f"\nbatch {batch_id}; results are per model and never combined across models")
     for (model, fault_type, label), counts in tally.items():
-        n = sum(counts.values())
-        detail = ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
-        print(f"  {model}  {fault_type:<22}{label:<40}{detail}")
-        print(f"    smoke test, n={n}, not statistically meaningful")
+        counted = {k: v for k, v in counts.items() if not k.startswith(EXCLUDED)}
+        n = sum(counted.values())
+        detail = ", ".join(f"{name} {count}" for name, count in sorted(counted.items()))
+        print(f"  {model}  {fault_type:<22}{label:<40}{detail or 'no counted runs'}")
+        note = f"    smoke test, n={n}, not statistically meaningful"
+        for reason, phrase in EXCLUSION_PHRASES.items():
+            if counts[f"{EXCLUDED}{reason}"]:
+                note += f"; {counts[f'{EXCLUDED}{reason}']} more {phrase}, excluded"
+        print(note)
     for event in pool.failover_log():
         print(f"  failover: skipped {event['skipped']} ({event['reason']}) -> {event['chosen']}")
     if pool.rate_limit_wait_s:
@@ -231,23 +256,20 @@ def live_report(store: ResultsStore) -> str:
     """
     from agentchaos.metrics import OUTCOME_COLUMNS, live_model_stats
 
-    batches: dict[tuple[str, str], set[str]] = {}
-    seeds: dict[tuple[str, str], set[int]] = {}
-    for run in store.list_runs():
-        if run["mode"] == "live" and run["final_state"] is not None:
-            key = (run["provider"] or "unknown", run["model"] or "unknown")
-            batches.setdefault(key, set()).add(run["batch_id"] or "no batch")
-            seeds.setdefault(key, set()).add(run["seed"])
     lines: list[str] = []
     for model in live_model_stats(store):
-        key = (model["provider"], model["model"])
-        names = sorted(batches.get(key, set()))
+        # Coverage counts only the runs that are counted (excluded runs cover nothing).
+        names = model["batches"]
+        coverage = (
+            f"{model['runs']} runs in {len(names)} batches ({', '.join(names)}), "
+            f"seeds {seed_ranges(set(model['seeds']))}."
+            if names
+            else f"{model['runs']} runs in 0 batches."
+        )
         lines += [
             f"#### `{model['provider']}/{model['model']}`",
             "",
-            f"{model['runs']} runs in {len(names)} batches ({', '.join(names)}), "
-            f"seeds {seed_ranges(seeds.get(key, set()))}. "
-            "Each row is a smoke test, not statistically meaningful.",
+            f"{coverage} Each row is a smoke test, not statistically meaningful.",
         ]
         if model["model_output_error_runs"]:
             lines.append(
@@ -307,9 +329,10 @@ def live_report(store: ResultsStore) -> str:
                     f"| `{row['fault_type']}` | `{row['step']}` | {row['runs']} | {counts} |"
                 )
             lines.append("")
-    return "\n".join(lines) if lines else "No live runs stored."
+    return "\n".join(lines) if lines else NO_LIVE_RUNS
 
 
+NO_LIVE_RUNS = "No live runs stored."
 REPORT_START, REPORT_END = "<!-- live-report:start -->", "<!-- live-report:end -->"
 
 
@@ -343,18 +366,42 @@ def main() -> None:
     )
     args = parser.parse_args()
     settings = get_settings()
-    if args.command == "report":
+    if args.command != "report":
+        # Live runs (and their LLM calls) and replays are traced like any run.
+        setup_tracing(settings.otel_exporter_otlp_endpoint)
+        try:
+            _run_command(args, settings)
+        finally:
+            shutdown_tracing()
+        return
+    _report(args, settings)
+
+
+def _report(args: argparse.Namespace, settings: Settings) -> None:
+    # Reading never creates a results database (data/ is not in git).
+    report = NO_LIVE_RUNS
+    if settings.results_db_path.exists():
         store = ResultsStore(settings.results_db_path)
         try:
             report = live_report(store)
         finally:
             store.close()
-        if args.write is None:
-            print(report)
-        else:
-            args.write.write_text(splice_report(args.write.read_text(), report))
-            print(f"updated {args.write}")
+    if args.write is None:
+        print(report)
         return
+    if report == NO_LIVE_RUNS:
+        # A fresh checkout has no results database: refreshing from it would
+        # wipe the published tables.
+        print(
+            f"no live runs stored in {settings.results_db_path}; {args.write} left unchanged",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    args.write.write_text(splice_report(args.write.read_text(), report))
+    print(f"updated {args.write}")
+
+
+def _run_command(args: argparse.Namespace, settings: Settings) -> None:
     if args.command == "smoke":
         raise SystemExit(asyncio.run(smoke(settings, args.runs, args.provider, args.seed)))
     controls: tuple[str, ...]

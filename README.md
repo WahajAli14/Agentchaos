@@ -406,6 +406,9 @@ status codes and token counts. They do not carry headers, message contents or
 keys. Tracing turns itself off if no collector is reachable, if the endpoint is
 malformed, or if it carries credentials (`user:token@` or a query string): pass
 those in `OTEL_EXPORTER_OTLP_HEADERS`. The endpoint is only ever shown redacted.
+`make bench`, `make live` and replays trace the same way, from
+`OTEL_EXPORTER_OTLP_ENDPOINT` (`.env.example` points it at Compose's Jaeger on
+`localhost:4317`), and flush their spans before they exit (D77).
 
 ## Run it
 
@@ -429,7 +432,9 @@ Needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 and Docker.
 - **Variation across seeds comes from which step the fault hits** and the order
   contents. Within one (fault, step, controls) combination the outcome is fixed.
 - **Latency in deterministic mode is logical time** (20 ms per call, 1000 ms
-  per timeout), not measured latency.
+  per timeout), not measured latency. Live latency is the agent loop's wall
+  time without our own rate-limit and retry waits (D73); the live runs stored
+  before that change include those waits.
 - **Verify-after-write depends on a read endpoint that reflects the write.** A
   service with a lagging read path defeats it: under `stale_read` it verifies
   4 of 20, the same as no controls. Only server-side idempotency covers that

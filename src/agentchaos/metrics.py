@@ -175,26 +175,67 @@ def format_matrix(cells: Sequence[Cell]) -> str:
     return "\n".join(lines)
 
 
+PROVIDER_ABORTED, AGENT_CRASHED = "provider_aborted", "agent_crashed"
+
+
+def model_output_error_runs(store: ResultsStore) -> set[str]:
+    """Runs ended by the provider rejecting the model's own output (malformed tool
+    call). That is the model failing, so they count as agent results. Older runs
+    recorded it as llm_error; the stored error text tells them apart."""
+    failed = store.run_ids_with_event("model_output_error")
+    for run_id, payload in store.event_payloads("llm_error"):
+        if is_model_output_error(str(payload.get("error", ""))):
+            failed.add(run_id)
+    return failed
+
+
+def live_exclusions(
+    store: ResultsStore, run_id: str | None = None, runs: list[dict[str, Any]] | None = None
+) -> dict[str, str]:
+    """Live runs kept out of per-model statistics, and why. One rule for every report.
+
+    `provider_aborted`: the LLM provider cut the run short (e.g. HTTP 429); it
+    says nothing about the agent (D46). `agent_crashed`: the harness crashed
+    (D61). Model-output errors are not excluded. Deterministic and replay runs
+    are never excluded. With `run_id`, only that run is looked at; with `runs`,
+    only those already-loaded rows.
+    """
+    if run_id is not None:
+        run = store.get_run(run_id)
+        if run is None or run["mode"] != "live":
+            return {}
+        events = store.events(run_id)
+        if any(
+            e["kind"] == "llm_error"
+            and not is_model_output_error(str(e["payload"].get("error", "")))
+            for e in events
+        ):
+            return {run_id: PROVIDER_ABORTED}
+        if any(e["kind"] == "agent_crashed" for e in events):
+            return {run_id: AGENT_CRASHED}
+        return {}
+    rows = runs if runs is not None else store.list_runs()
+    live = {run["run_id"] for run in rows if run["mode"] == "live"}
+    out: dict[str, str] = {}
+    if not live:
+        return out
+    for rid, payload in store.event_payloads("llm_error"):
+        if rid in live and not is_model_output_error(str(payload.get("error", ""))):
+            out[rid] = PROVIDER_ABORTED
+    for rid in store.run_ids_with_event("agent_crashed"):
+        if rid in live:
+            out.setdefault(rid, AGENT_CRASHED)
+    return out
+
+
 def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
     """Live-run totals per model. Models are never combined into one statistic."""
     groups: dict[tuple[str, str], dict[str, Any]] = {}
-    # Runs the LLM provider cut short (e.g. HTTP 429) say nothing about the agent.
-    # They are counted, but kept out of the outcome counts and per-run averages.
-    # A provider rejecting the model's own output (malformed tool-call JSON) is
-    # different: that is the model failing, so the run stays in. Older runs
-    # recorded it as llm_error; the stored error text tells them apart.
-    aborted: set[str] = set()
-    model_failed = store.run_ids_with_event("model_output_error")
-    for run_id, payload in store.event_payloads("llm_error"):
-        if is_model_output_error(str(payload.get("error", ""))):
-            model_failed.add(run_id)
-        else:
-            aborted.add(run_id)
-    # A run whose agent code crashed says nothing about the model either (D61).
-    crashed = store.run_ids_with_event("agent_crashed")
+    rows = store.list_runs()
+    excluded = live_exclusions(store, runs=rows)
+    model_failed = model_output_error_runs(store)
     # A run whose fault found no accepted call never faced it (D68).
     unfired = store.run_ids_with_event("fault_not_fired")
-    rows = store.list_runs()
     found = verdicts(store, runs=rows)
     for run in rows:
         if run["mode"] != "live" or run["final_state"] is None:
@@ -217,18 +258,21 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
                 "agent_crashed_runs": 0,
                 "fault_not_fired_runs": 0,
                 "model_output_error_runs": 0,
+                "batches": set(),
+                "seeds": set(),
                 "rejudged": [],
                 "scenarios": {},
                 "steps": {},
             },
         )
-        if run["run_id"] in aborted:
-            group["provider_aborted_runs"] += 1
-            continue
-        if run["run_id"] in crashed:
-            group["agent_crashed_runs"] += 1
+        reason = excluded.get(run["run_id"])
+        if reason is not None:
+            group[f"{reason}_runs"] += 1
             continue
         group["runs"] += 1
+        # Coverage is what was counted: an excluded run covers no batch or seed.
+        group["batches"].add(run["batch_id"] or "no batch")
+        group["seeds"].add(run["seed"])
         if run["run_id"] in unfired:
             group["fault_not_fired_runs"] += 1
         if run["run_id"] in model_failed:
@@ -278,6 +322,8 @@ def live_model_stats(store: ResultsStore) -> list[dict[str, Any]]:
         out.append(
             {
                 **group,
+                "batches": sorted(group["batches"]),
+                "seeds": sorted(group["seeds"]),
                 "scenarios": [
                     {
                         "fault_type": fault_type,

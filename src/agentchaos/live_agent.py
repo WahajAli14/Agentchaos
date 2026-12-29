@@ -298,6 +298,8 @@ class LiveAgent:
         llm_calls = prompt_tokens = completion_tokens = 0
         believed, final_text = "unknown", None
         started = time.perf_counter()
+        # Our own waits (rate-limit slots, retry backoff) are not the model's latency.
+        waited_before = self._waited_s()
         for turn in range(1, self._max_turns + 1):
             with get_tracer().start_as_current_span("agentchaos.llm.chat") as span:
                 span.set_attribute("gen_ai.system", self._provider.name)
@@ -360,8 +362,12 @@ class LiveAgent:
         outcome.llm_calls = llm_calls
         outcome.prompt_tokens = prompt_tokens
         outcome.completion_tokens = completion_tokens
-        outcome.wall_latency_ms = (time.perf_counter() - started) * 1000
+        elapsed_s = time.perf_counter() - started - (self._waited_s() - waited_before)
+        outcome.wall_latency_ms = max(0.0, elapsed_s) * 1000
         return outcome
+
+    def _waited_s(self) -> float:
+        return float(getattr(self._provider, "waited_s", 0.0))
 
 
 class ReplayAgent:

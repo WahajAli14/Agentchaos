@@ -27,6 +27,18 @@ def configure(provider: TracerProvider | None) -> None:
     _provider = provider
 
 
+def shutdown_tracing() -> None:
+    """Export every buffered span, then turn tracing off.
+
+    Spans are exported in batches in the background, so a command-line run must
+    call this before it exits or its last spans are lost.
+    """
+    global _provider
+    if _provider is not None:
+        _provider.shutdown()
+    _provider = None
+
+
 def get_tracer() -> trace.Tracer:
     """A real tracer when configured, otherwise the API's no-op tracer."""
     if _provider is not None:

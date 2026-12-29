@@ -445,3 +445,78 @@ async def test_live_findings_script_reads_a_run_whose_fault_never_fired(
     store.close()
     assert out.returncode == 0, out.stderr
     assert "== fault never fired (counted): ['run_000001']" in out.stdout
+
+
+async def test_api_runs_start_from_the_configured_default_seed(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentchaos.config import get_settings
+
+    monkeypatch.setenv("AGENTCHAOS_DEFAULT_SEED", "77")
+    get_settings.cache_clear()
+    try:
+        app = create_app(engine.store, engine, web_dist=Path("/nonexistent"))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as client:
+            # The UI sends no seed: the Settings page says this one is used.
+            batch = (await client.post("/api/benchmark", json={"seeds": 1})).json()["batch_id"]
+            run = (await client.post("/api/runs", json={})).json()
+            explicit = await client.post("/api/benchmark", json={"seeds": 1, "start_seed": 5})
+    finally:
+        get_settings.cache_clear()
+    listed = {b["batch_id"]: b for b in engine.store.list_batches()}
+    assert (listed[batch]["first_seed"], listed[batch]["last_seed"]) == (77, 77)
+    assert engine.store.get_run(run["run_id"])["seed"] == 77  # type: ignore[index]
+    assert listed[explicit.json()["batch_id"]]["first_seed"] == 5
+
+
+def test_a_run_refuses_a_control_listed_twice() -> None:
+    with pytest.raises(ValueError, match="more than once"):
+        RunConfig("x", seed=1, controls=("saga", "saga"))
+
+
+async def test_api_refuses_duplicated_controls(engine: Engine) -> None:
+    app = create_app(engine.store, engine, web_dist=Path("/nonexistent"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        refused = await client.post("/api/runs", json={"controls": ["saga", "saga"]})
+    assert refused.status_code == 422 and "saga" in refused.json()["detail"]
+    assert engine.store.list_runs() == []
+
+
+async def test_live_batches_are_not_benchmark_matrices_and_cut_short_runs_are_flagged(
+    engine: Engine,
+) -> None:
+    from agentchaos.live import run_live
+    from tests.test_live import CutShort, NaiveModel
+
+    cut = await run_live(
+        engine, CutShort(), RunConfig("live", seed=1, mode="live", batch_id="live_000001")
+    )
+    kept = await run_live(
+        engine, NaiveModel(), RunConfig("live", seed=2, mode="live", batch_id="live_000001")
+    )
+    app = create_app(engine.store, engine, web_dist=Path("/nonexistent"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        for path in ("/api/benchmark", "/api/invariants"):
+            refused = await client.get(path, params={"batch_id": "live_000001"})
+            assert refused.status_code == 422, path
+            assert "Providers" in refused.json()["detail"]
+        runs = {r["run_id"]: r for r in (await client.get("/api/runs")).json()}
+        assert runs[cut.run_id]["excluded"] == "provider_aborted"
+        assert runs[kept.run_id]["excluded"] is None
+        detail = (await client.get(f"/api/runs/{cut.run_id}")).json()
+        assert detail["excluded"] == "provider_aborted"
+        assert (await client.get(f"/api/runs/{kept.run_id}")).json()["excluded"] is None
+        # A matrix batch still works.
+        batch = (await client.post("/api/benchmark", json={"seeds": 1})).json()["batch_id"]
+        assert (await client.get("/api/benchmark", params={"batch_id": batch})).status_code == 200
+        assert (await client.get("/api/invariants", params={"batch_id": batch})).status_code == 200
+        assert runs and all(
+            r["excluded"] is None
+            for r in (await client.get("/api/runs", params={"batch_id": batch})).json()
+        )

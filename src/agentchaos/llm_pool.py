@@ -20,7 +20,9 @@ import httpx
 
 from agentchaos.config import Settings, mask_secret
 from agentchaos.llm import (
+    LLMClientLimitError,
     LLMError,
+    LLMOutputError,
     LLMProvider,
     LLMQuotaError,
     LLMResponse,
@@ -31,6 +33,10 @@ from agentchaos.llm import (
 
 logger = logging.getLogger("agentchaos.llm")
 Now = Callable[[], float]
+# A batch waits out a quota that resets within one more 60 s retry wait past
+# what a call retries for (300 s); a longer one, such as a daily quota, ends the
+# batch (D58, D73).
+QUOTA_WAIT_CAP_S = 360.0
 
 PROBE_TOOL = {
     "type": "function",
@@ -133,6 +139,10 @@ class Member:
     failures: int = 0
     # Set when the provider says its limit resets later than we retry for.
     blocked_until: float | None = None
+    # The provider calls `gate` itself before each HTTP request (retries too).
+    gated: bool = False
+    # Seconds spent waiting for a per-minute slot inside runs.
+    rate_wait_s: float = 0.0
 
 
 @dataclass
@@ -141,6 +151,23 @@ class FailoverEvent:
     skipped: str
     reason: str
     chosen: str | None
+
+
+async def wait_for_slot(member: Member, sleep: Callable[[float], Awaitable[None]]) -> None:
+    """Wait for a per-minute slot and count the request; fail if the day's budget is spent.
+
+    A run is slowed by a busy minute, not cut short. A spent daily budget fails
+    the call; the pool then skips this provider for later runs.
+    """
+    while (wait := member.limiter.wait_s()) != 0.0:
+        if wait is None:
+            raise LLMClientLimitError(
+                f"{member.provider.name}/{member.provider.model}: "
+                "client-side daily request limit reached"
+            )
+        member.rate_wait_s += wait
+        await sleep(wait)
+    member.limiter.record()
 
 
 class RoutedProvider:
@@ -159,25 +186,34 @@ class RoutedProvider:
         self.model = member.provider.model
         self.config: ProviderConfig = member.provider.config
 
+    @property
+    def waited_s(self) -> float:
+        """Seconds this provider's calls spent waiting on our side: rate-limit slots
+        and the client's own retry backoff. A live run leaves them out of its latency."""
+        member = self._member
+        return member.rate_wait_s + float(getattr(member.provider, "waited_s", 0.0))
+
     async def chat(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
     ) -> LLMResponse:
         member = self._member
-        # Per-minute limit: wait for a slot, so a run is slowed, not cut short.
-        # Daily budget spent: fail; the pool skips this provider for later runs.
-        while (wait := member.limiter.wait_s()) != 0.0:
-            if wait is None:
-                member.failures += 1
-                raise LLMError(f"{self.name}/{self.model}: client-side daily request limit reached")
-            await self._sleep(wait)
-        member.limiter.record()
-        member.calls += 1
         try:
+            if not member.gated:
+                await wait_for_slot(member, self._sleep)
+            member.calls += 1
             reply = await member.provider.chat(messages, tools)
+        except LLMOutputError:
+            # The provider answered; the model's output was unusable. That is an
+            # agent result (D57), so it is no reason to route around the provider.
+            member.breaker.record_success()
+            raise
         except LLMQuotaError as error:
             # Not a fault in the provider: skip it until its limit resets.
             member.failures += 1
             member.blocked_until = self._now() + error.retry_after_s
+            raise
+        except LLMClientLimitError:
+            member.failures += 1
             raise
         except LLMError:
             member.failures += 1
@@ -198,6 +234,21 @@ class ProviderPool:
     failovers: list[FailoverEvent] = field(default_factory=list)
     # Seconds spent between runs waiting for a per-minute slot (not failovers).
     rate_limit_wait_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        for member in self.members:
+            self._install_gate(member)
+
+    def _install_gate(self, member: Member) -> None:
+        """Rate-limit every HTTP request, not every call, where the provider allows it."""
+        if not hasattr(member.provider, "before_attempt"):
+            return
+
+        async def gate(member: Member = member) -> None:
+            await wait_for_slot(member, self.sleep)
+
+        member.provider.before_attempt = gate
+        member.gated = True
 
     @classmethod
     def from_providers(
@@ -278,9 +329,17 @@ class ProviderPool:
                 member.healthy, member.disabled_reason = False, "disabled: no tool support"
                 continue
             # The probe is a real request: count it, or the first runs can overrun the limit.
-            member.limiter.record()
+            if not member.gated:
+                member.limiter.record()
             try:
                 reply = await member.provider.chat(PROBE_MESSAGES, [PROBE_TOOL])
+            except LLMQuotaError as error:
+                # The provider is up but out of quota: skip it until the reset,
+                # then let it serve again without another check.
+                member.healthy, member.disabled_reason = True, None
+                member.blocked_until = self.now() + error.retry_after_s
+                logger.warning("provider %s out of quota: %s", member.provider.name, error)
+                continue
             except LLMError as error:
                 member.healthy, member.disabled_reason = False, f"health check failed: {error}"
             else:
@@ -335,13 +394,22 @@ class ProviderPool:
         """
         # Waiting is not a failover: only the final choice (or failure) is logged.
         while self.select(record=False) is None:
+            # Only a per-minute limit or a quota that resets soon is worth
+            # waiting for; anything else would make this loop spin.
             waits = [
                 wait
                 for member in self.members
-                if member.healthy
-                and member.breaker.allow()
-                and self._skip_reason(member) != "provider quota exhausted"
+                if self._skip_reason(member) == "rate limited"
                 and (wait := member.limiter.wait_s()) is not None
+            ] + [
+                left
+                for member in self.members
+                if self._skip_reason(member) == "provider quota exhausted"
+                and member.blocked_until is not None
+                and (left := member.blocked_until - self.now()) <= QUOTA_WAIT_CAP_S
+                # Once the quota resets, the member must be usable, or this loops.
+                and member.healthy
+                and member.breaker.allow()
             ]
             if not waits:
                 return self.select()

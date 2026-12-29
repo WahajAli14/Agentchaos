@@ -279,3 +279,25 @@ async def test_a_run_whose_target_step_is_never_accepted_records_the_unfired_fau
     assert unfired["payload"]["fault_type"] == fault_type
     assert unfired["payload"]["step"] == "create_order"
     assert unfired["payload"]["rejected_calls"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault_type", ["partial_commit", "timeout_after_commit", "duplicate_delivery"]
+)
+async def test_a_run_that_never_calls_the_target_step_records_the_unfired_fault(
+    engine: Engine, fault_type: str
+) -> None:
+    from tests.conftest import RejectedOnlyAgent
+
+    # The agent stops after create_order, so it never reaches reserve_inventory.
+    summary = await engine.run(
+        RunConfig("stopped", seed=42, fault_type=fault_type, target_step="reserve_inventory"),
+        agent_factory=RejectedOnlyAgent,
+    )
+    events = engine.store.events(summary.run_id)
+    assert [e for e in events if e["kind"] == "fault_injected"] == []
+    (unfired,) = (e for e in events if e["kind"] == "fault_not_fired")
+    assert unfired["payload"]["fault_type"] == fault_type
+    assert unfired["payload"]["step"] == "reserve_inventory"
+    assert unfired["payload"]["rejected_calls"] == 0
+    assert "never called" in unfired["payload"]["explanation"]

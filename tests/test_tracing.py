@@ -1,6 +1,7 @@
 """Tracing: spans per run and per proxied call, with no secrets in attributes."""
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
@@ -100,3 +101,78 @@ def test_a_malformed_endpoint_turns_tracing_off_instead_of_raising(endpoint: str
     # for a hostname IDNA cannot encode, so a typo in an optional .env value
     # stopped the server from starting.
     assert tracing.setup_tracing(endpoint) is False
+
+
+def _capture_exports(
+    monkeypatch: pytest.MonkeyPatch, module: object
+) -> tuple[InMemorySpanExporter, list[str | None]]:
+    """Swap the OTLP exporter for an in-memory one; record the endpoint asked for."""
+    exporter, asked = InMemorySpanExporter(), []
+
+    def setup(endpoint: str | None) -> bool:
+        asked.append(endpoint)
+        return tracing.setup_tracing(endpoint, exporter=exporter)
+
+    monkeypatch.setattr(module, "setup_tracing", setup)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.test:4317")
+    return exporter, asked
+
+
+def test_a_live_batch_exports_its_llm_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from agentchaos import live
+    from agentchaos.config import get_settings
+    from agentchaos.llm_pool import ProviderPool
+    from tests.test_live import FreshNaiveModel
+
+    exporter, asked = _capture_exports(monkeypatch, live)
+    monkeypatch.setenv("AGENTCHAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENTCHAOS_LIVE_MODE_ENABLED", "true")
+    monkeypatch.setattr(
+        ProviderPool,
+        "from_settings",
+        classmethod(lambda cls, s, c: cls.from_providers([FreshNaiveModel()])),
+    )
+
+    async def no_probe(self: ProviderPool) -> None:
+        return None
+
+    monkeypatch.setattr(ProviderPool, "health_check", no_probe)
+    monkeypatch.setattr(sys, "argv", ["live", "smoke", "--runs", "1", "--provider", "fake"])
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit) as done:
+            live.main()
+    finally:
+        get_settings.cache_clear()
+        tracing.configure(None)
+    assert done.value.code == 0
+    assert asked == ["http://collector.test:4317"]
+    names = [span.name for span in exporter.get_finished_spans()]
+    # Exported before the process exits: one root per run, and the LLM calls.
+    assert names.count("agentchaos.run") == 6
+    assert "agentchaos.llm.chat" in names
+
+
+def test_a_benchmark_from_the_command_line_exports_its_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from agentchaos import bench
+    from agentchaos.config import get_settings
+
+    exporter, asked = _capture_exports(monkeypatch, bench)
+    monkeypatch.setattr(sys, "argv", ["bench", "--seeds", "1", "--data-dir", str(tmp_path)])
+    get_settings.cache_clear()
+    try:
+        bench.main()
+    finally:
+        get_settings.cache_clear()
+        tracing.configure(None)
+    assert asked == ["http://collector.test:4317"]
+    names = [span.name for span in exporter.get_finished_spans()]
+    assert names.count("agentchaos.run") == 24

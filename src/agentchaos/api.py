@@ -31,6 +31,7 @@ from agentchaos.metrics import (
     controls_delta,
     controls_label,
     invariant_breakdown,
+    live_exclusions,
     live_model_stats,
 )
 from agentchaos.results.store import ResultsStore
@@ -64,13 +65,15 @@ CONTROL_DESCRIPTIONS = {
 class RunRequest(BaseModel):
     fault_type: str | None = None
     controls: list[str] = Field(default_factory=list)
-    seed: int = 42
+    # None: AGENTCHAOS_DEFAULT_SEED, as the Settings page says.
+    seed: int | None = None
     target_step: str | None = None
 
 
 class BenchmarkRequest(BaseModel):
     seeds: int = Field(default=20, ge=1, le=200)
-    start_seed: int = 42
+    # None: AGENTCHAOS_DEFAULT_SEED, as the Settings page says.
+    start_seed: int | None = None
 
 
 def _json_safe(row: dict[str, Any]) -> dict[str, Any]:
@@ -129,6 +132,8 @@ def create_app(
         # Today's verdict, with the stored one beside it where they differ (D67).
         rows = store.list_runs(batch_id)
         found = verdicts(store, batch_id, runs=rows)
+        # Live runs every report leaves out, and why (D46, D61).
+        excluded = live_exclusions(store, runs=rows)
         out = []
         for run in rows:
             judged = found[run["run_id"]]
@@ -139,6 +144,7 @@ def create_app(
                         "classification": judged.current,
                         "stored_classification": judged.stored,
                         "rejudged": judged.changed,
+                        "excluded": excluded.get(run["run_id"]),
                     }
                 )
             )
@@ -150,7 +156,7 @@ def create_app(
         try:
             config = RunConfig(
                 scenario=f"{body.fault_type or 'no_fault'}/{controls_label(body.controls)}",
-                seed=body.seed,
+                seed=get_settings().default_seed if body.seed is None else body.seed,
                 fault_type=body.fault_type,
                 controls=tuple(body.controls),
                 target_step=body.target_step,
@@ -212,14 +218,32 @@ def create_app(
             + rechecked,
             "outcome": _json_safe(outcome) if outcome else None,
             "verdict": judged.as_dict(),
+            "excluded": live_exclusions(store, run_id).get(run_id),
         }
 
     @api.get("/api/batches")
     async def batches() -> list[dict[str, Any]]:
         return [_json_safe(batch) for batch in store.list_batches()]
 
+    def refuse_live_batch(batch_id: str | None) -> None:
+        """Benchmark and invariant views are for deterministic batches only.
+
+        Live results are smoke tests: shown per model, with no rates, and with
+        runs the provider cut short left out (D46). That view is the Providers page.
+        """
+        if batch_id is None:
+            return
+        modes = store.batch_modes(batch_id)
+        if modes - {"deterministic"}:
+            raise HTTPException(
+                422,
+                f"batch {batch_id} holds {', '.join(sorted(modes))} runs, not a deterministic "
+                "benchmark; live runs are reported per model on the Providers page",
+            )
+
     @api.get("/api/benchmark")
     async def benchmark(batch_id: str | None = None) -> dict[str, Any]:
+        refuse_live_batch(batch_id)
         batch = batch_id or latest_matrix_batch()
         if batch is None:
             return {"batch_id": None, "cells": [], "deltas": []}
@@ -235,12 +259,13 @@ def create_app(
     @api.post("/api/benchmark", status_code=201)
     async def start_benchmark(body: BenchmarkRequest) -> dict[str, Any]:
         runner = need_engine()
+        start = get_settings().default_seed if body.start_seed is None else body.start_seed
         try:
-            check_seed_range(body.start_seed, body.seeds)
+            check_seed_range(start, body.seeds)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         async with lock:
-            batch_id = await run_matrix(runner, body.seeds, body.start_seed)
+            batch_id = await run_matrix(runner, body.seeds, start)
         return {"batch_id": batch_id}
 
     def latest_matrix_batch() -> str | None:
@@ -251,6 +276,7 @@ def create_app(
 
     @api.get("/api/invariants")
     async def invariants(batch_id: str | None = None) -> dict[str, Any]:
+        refuse_live_batch(batch_id)
         descriptions = {inv.name: inv.description for inv in order_invariants()}
         batch = batch_id or latest_matrix_batch()
         if batch is None:

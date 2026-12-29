@@ -82,6 +82,10 @@ class RunConfig:
         # whole workflow and then fail on the insert.
         if not -SQLITE_MAX_INT - 1 <= self.seed <= SQLITE_MAX_INT:
             raise ValueError(f"seed must be a signed 64-bit integer, got {self.seed}")
+        repeated = sorted({c for c in self.controls if self.controls.count(c) > 1})
+        if repeated:
+            # A repeated control would be stored as its own controls group.
+            raise ValueError(f"controls listed more than once: {repeated}")
         unknown = set(self.controls) - set(CONTROL_NAMES)
         if unknown:
             raise ValueError(f"unknown controls: {sorted(unknown)}")
